@@ -11,6 +11,8 @@ const nu = require('./netutil');
 const sysproxy = require('./sysproxy');
 const killswitch = require('./killswitch');
 const { isAdmin, run, isWin } = require('./winutil');
+const tunwin = require('./tunwin');
+const crypto = require('crypto');
 
 const TUN_NAME = 'simorgh-tun';
 
@@ -168,15 +170,70 @@ class Engine extends EventEmitter {
     let pick;
     try { pick = resolveCore(profile, s); } catch (e) { this.setStatus({ state: 'disconnected', error: { code: 'UNSUPPORTED' } }); throw e; }
     const tun = s.mode === 'tun';
-    this.setStatus({ state: 'connecting', profileId: profile.id, core: pick.core, mode: s.mode, error: null, fallback: pick.fallback, ipInfo: null, delay: 0, since: 0 });
+    this.setStatus({ state: 'connecting', profileId: profile.id, core: pick.core, mode: s.mode, error: null, fallback: pick.fallback, ipInfo: null, delay: 0, since: 0, attempt: 1 });
     try {
       if (!this.hasCore(pick.core) || (tun && !this.hasCore('singbox'))) { const e = new Error('core binary missing'); e.code = 'CORE_MISSING'; throw e; }
       if (await this.needsAdmin(s)) { const e = new Error('administrator rights required'); e.code = 'NEED_ADMIN'; throw e; }
+      // TUN start-up can fail on some Windows machines (slow driver install, a ghost adapter
+      // from a crash, an unsupported MTU/stack). Retry with a fresh adapter and safe options.
+      const rnd = () => crypto.randomBytes(2).toString('hex');
+      const variants = tun
+        ? [{ tunName: TUN_NAME, tunMtu: s.tunMtu || 9000, tunStack: process.env.SIMORGH_TEST_TUN_FAIL ? 'broken' : (s.tunStack || 'mixed') }, { tunName: TUN_NAME + '-' + rnd(), tunMtu: 1500, tunStack: 'gvisor' }, { tunName: TUN_NAME + '-' + rnd(), tunMtu: 1500, tunStack: 'gvisor' }]
+        : [{}];
+      if (tun && isWin) await tunwin.cleanupGhosts();
+      let mixedPort = 0;
+      for (let i = 0; i < variants.length; i++) {
+        try {
+          mixedPort = await this.startCores(profile, s, pick, variants[i], my);
+          break;
+        } catch (e) {
+          if (e.code !== 'TUN_FAILED' || i === variants.length - 1 || my !== this.opId) throw e;
+          this.log('app', `TUN start failed (attempt ${i + 1}): ${String(e.detail || '').split('\n').pop()} -- retrying with a fresh adapter`);
+          await this.killProcs();
+          if (isWin) await tunwin.cleanupGhosts();
+          await nu.sleep(800);
+          if (my !== this.opId) return this.getStatus();
+          this.setStatus({ attempt: i + 2 });
+        }
+      }
+      if (mixedPort === -1) return this.getStatus();
+      if (my !== this.opId) return this.getStatus();
+      if (s.mode === 'proxy') {
+        const r = await sysproxy.set(mixedPort);
+        if (r.prev) this.persist.set('sysProxyPrev', r.prev);
+        this.sysProxySet = true;
+      }
+      if (s.killSwitch && isWin) {
+        if (tun) await killswitch.waitForAdapter(this.tunName || TUN_NAME, 15000);
+        const r = await killswitch.enable({ programs: [this.exe('xray'), this.exe('sing-box')], tunAlias: tun ? (this.tunName || TUN_NAME) : null, allowLan: s.ksAllowLan !== false });
+        if (!r.ok) { const e = new Error('kill switch failed'); e.code = 'KS_FAILED'; e.detail = r.error; throw e; }
+        if (!this.persist.get('ksActive')) this.persist.set('ksPrev', r.prev);
+        this.persist.set('ksActive', true);
+      } else if (this.persist.get('ksActive')) {
+        await this.releaseKillSwitch();
+      }
+      this.setStatus({ state: 'connected', since: Date.now(), port: mixedPort, killSwitch: !!this.persist.get('ksActive'), error: null });
+      this.startStats();
+      return this.getStatus();
+    } catch (e) {
+      if (my === this.opId) {
+        await this.teardown(false);
+        this.setStatus({ state: 'disconnected', error: { code: e.code || 'ERROR', detail: e.detail || e.message }, since: 0, killSwitch: !!this.persist.get('ksActive') });
+      }
+      throw e;
+    }
+  }
+
+  /** Starts the core process(es) for one attempt; resolves with the local proxy port. */
+  async startCores(profile, s0, pick, variant, my) {
+    const tun = s0.mode === 'tun';
+    const s = Object.assign({}, s0, tun ? { tunMtu: variant.tunMtu, tunStack: variant.tunStack } : {});
+    this.tunName = tun ? variant.tunName : null;
       const mixedPort = await this.pickPort(s.mixedPort || 10808);
       const [apiPort, relayPort, clash2] = await nu.getFreePorts(3);
       const directProcesses = [...this.coreNames(), this.ctx.appExeName].filter(Boolean);
       const serverDomains = [profile.address];
-      const common = { ruleSetDir: path.join(this.ctx.coresDir, 'rule-sets'), directProcesses, serverDomains, tunName: TUN_NAME };
+      const common = { ruleSetDir: path.join(this.ctx.coresDir, 'rule-sets'), directProcesses, serverDomains, tunName: this.tunName || TUN_NAME };
       let mainRec; let tunRec = null;
       if (pick.core === 'xray') {
         const cfg = genX.buildXray(profile, s, { mixedPort, metricsPort: apiPort, relayPort });
@@ -195,38 +252,14 @@ class Engine extends EventEmitter {
       }
       const dead = () => mainRec.exited || (tunRec && tunRec.exited) || my !== this.opId;
       const up = await nu.waitForPort(mixedPort, { timeout: 15000, isDead: dead });
-      if (my !== this.opId) return this.getStatus();
-      if (!up) { const rec = mainRec.exited ? mainRec : (tunRec && tunRec.exited ? tunRec : mainRec); const e = new Error('core failed to start'); e.code = 'START_FAILED'; e.detail = rec.tail.slice(-5).join('\n'); throw e; }
+      if (my !== this.opId) return -1;
+      if (!up) { const rec = mainRec.exited ? mainRec : (tunRec && tunRec.exited ? tunRec : mainRec); const e = new Error('core failed to start'); e.code = (tunRec && tunRec.exited) ? 'TUN_FAILED' : 'START_FAILED'; e.detail = rec.tail.slice(-5).join('\n'); throw e; }
       if (tunRec) {
-        const end = Date.now() + 25000;
+        const end = Date.now() + 45000;
         while (!tunRec.started && !tunRec.exited && Date.now() < end) await nu.sleep(150);
         if (!tunRec.started) { const e = new Error('TUN failed to start'); e.code = 'TUN_FAILED'; e.detail = tunRec.tail.slice(-5).join('\n'); throw e; }
       }
-      if (my !== this.opId) return this.getStatus();
-      if (s.mode === 'proxy') {
-        const r = await sysproxy.set(mixedPort);
-        if (r.prev) this.persist.set('sysProxyPrev', r.prev);
-        this.sysProxySet = true;
-      }
-      if (s.killSwitch && isWin) {
-        if (tun) await killswitch.waitForAdapter(TUN_NAME, 15000);
-        const r = await killswitch.enable({ programs: [this.exe('xray'), this.exe('sing-box')], tunAlias: tun ? TUN_NAME : null, allowLan: s.ksAllowLan !== false });
-        if (!r.ok) { const e = new Error('kill switch failed'); e.code = 'KS_FAILED'; e.detail = r.error; throw e; }
-        if (!this.persist.get('ksActive')) this.persist.set('ksPrev', r.prev);
-        this.persist.set('ksActive', true);
-      } else if (this.persist.get('ksActive')) {
-        await this.releaseKillSwitch();
-      }
-      this.setStatus({ state: 'connected', since: Date.now(), port: mixedPort, killSwitch: !!this.persist.get('ksActive'), error: null });
-      this.startStats();
-      return this.getStatus();
-    } catch (e) {
-      if (my === this.opId) {
-        await this.teardown(false);
-        this.setStatus({ state: 'disconnected', error: { code: e.code || 'ERROR', detail: e.detail || e.message }, since: 0, killSwitch: !!this.persist.get('ksActive') });
-      }
-      throw e;
-    }
+    return mixedPort;
   }
 
   async teardown(releaseKs) {

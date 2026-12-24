@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, clipboard, dialog, shell, screen, desktopCapturer, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, dialog, shell, screen, desktopCapturer, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -35,6 +35,7 @@ const geo = require('./geo');
 const autostart = require('./autostart');
 const { isAdmin, relaunchAsAdmin } = require('./winutil');
 const genX = require('./gen-xray');
+const clip = require('./clip');
 
 const assetsDir = path.join(__dirname, '..', 'renderer', 'assets');
 const coresDir = process.env.SIMORGH_CORES || path.join(exeDir, 'cores');
@@ -203,12 +204,14 @@ const handlers = {
   },
   'import:text': importText,
   'import:clipboard': async () => {
-    const img = clipboard.readImage();
-    if (img && !img.isEmpty()) { const q = scanImage(img); if (q) return importText(q); }
-    return importText(String(clipboard.readText() || ''));
+    const text = await clip.readText();
+    if (text.trim()) { const r = await importText(text); if (r.added || r.dup || r.subscriptionUrl) return r; }
+    const img = await clip.readImage();
+    if (img) { const q = scanImage(img); if (q) return importText(q); if (!text.trim()) return { notFound: true }; }
+    return importText(text);
   },
   'clipboard:peek': async () => {
-    const t = String(clipboard.readText() || '').trim();
+    const t = (await clip.readText()).trim();
     if (!t || t.length > 200000) return null;
     if (parser.isSubscriptionUrl(t)) return { kind: 'sub', url: t };
     const { profiles } = parser.parseMany(t.slice(0, 50000));
@@ -216,7 +219,8 @@ const handlers = {
     const p = profiles[0];
     return { kind: 'config', count: profiles.length, name: p.name, desc: parser.describe(p), country: geo.fromName(p.name), address: p.address + ':' + p.port };
   },
-  'clipboard:write': async (text) => { clipboard.writeText(String(text || '')); return true; },
+  'clipboard:write': async (text) => clip.writeText(text),
+  'clipboard:read': async () => (await clip.readText()).slice(0, 500000),
   'import:qrImage': async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'webp', 'gif'] }] });
     if (r.canceled || !r.filePaths[0]) return { canceled: true };
@@ -281,7 +285,7 @@ const handlers = {
   'profiles:export': async (ids) => {
     const set = new Set(ids || []);
     const text = store.data.profiles.filter((p) => set.has(p.id)).map((p) => p.raw).filter(Boolean).join('\n');
-    clipboard.writeText(text); return { ok: true, count: set.size };
+    await clip.writeText(text); return { ok: true, count: set.size };
   },
   'profiles:qr': async (id) => {
     const p = findProfile(id); if (!p || !p.raw) return null;
@@ -362,6 +366,7 @@ const handlers = {
     app.requestSingleInstanceLock();
     return r;
   },
+  'tun:repair': async () => { await engine.disconnect(); return require('./tunwin').repair(); },
   'open:external': async (url) => { if (/^https?:\/\//i.test(String(url))) shell.openExternal(String(url)); return true; },
   'open:dataDir': async () => { shell.openPath(dataDir); return true; },
   'win:minimize': async () => { if (win) win.minimize(); return true; },
@@ -376,7 +381,7 @@ const handlers = {
 ipcMain.handle('app', async (_e, channel, ...args) => {
   const h = handlers[channel];
   if (!h) throw new Error('unknown channel ' + channel);
-  return h(...args);
+  try { return await h(...args); } catch (e) { engine.log('app', `error in ${channel}: ${e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e}`); throw e; }
 });
 
 // ---- window / tray
@@ -386,25 +391,34 @@ function iconPath(name) { return path.join(__dirname, '..', 'renderer', 'img', n
 function createWindow() {
   const wa = screen.getPrimaryDisplay().workAreaSize;
   const height = Math.min(880, wa.height - 24);
-  const b = store.getState('bounds');
+  const b = store.getState('bounds2');
   win = new BrowserWindow({
-    width: 420, height, minWidth: 380, minHeight: Math.min(640, height), maxWidth: 560,
+    width: 504, height, minWidth: 400, minHeight: Math.min(640, height), maxWidth: 760,
     x: b && Number.isFinite(b.x) ? b.x : undefined, y: b && Number.isFinite(b.y) ? b.y : undefined,
     frame: false, show: false, backgroundColor: bgColor(), resizable: true, maximizable: false, fullscreenable: false,
     title: 'Simorgh', icon: iconPath('icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, backgroundThrottling: true },
   });
-  if (b && b.height) { try { win.setSize(Math.min(560, Math.max(380, b.width || 420)), Math.min(b.height, wa.height)); } catch { /* ignore */ } }
+  if (b && b.height) { try { win.setSize(Math.min(760, Math.max(400, b.width || 504)), Math.min(b.height, wa.height)); } catch { /* ignore */ } }
   win.setMenuBarVisibility(false);
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.once('ready-to-show', () => { if (!flag('hidden') && !flag('screenshots')) win.show(); });
   win.on('close', (e) => {
-    try { store.setState('bounds', win.getBounds()); } catch { /* ignore */ }
+    try { store.setState('bounds2', win.getBounds()); } catch { /* ignore */ }
     if (!quitting && store.settings.minimizeToTray && tray) { e.preventDefault(); win.hide(); }
   });
   win.on('closed', () => { win = null; if (!quitting) quitApp(); });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  // right-click menu for text fields and selected text (Electron has none by default)
+  win.webContents.on('context-menu', (_e, p) => {
+    const fa = store.settings.language !== 'en';
+    const L = fa ? { cut: 'برش', copy: 'کپی', paste: 'چسباندن', all: 'انتخاب همه' } : { cut: 'Cut', copy: 'Copy', paste: 'Paste', all: 'Select all' };
+    const items = [];
+    if (p.isEditable) items.push({ label: L.cut, role: 'cut', enabled: p.editFlags.canCut }, { label: L.copy, role: 'copy', enabled: p.editFlags.canCopy }, { label: L.paste, role: 'paste', enabled: p.editFlags.canPaste }, { type: 'separator' }, { label: L.all, role: 'selectAll' });
+    else if (p.selectionText && p.selectionText.trim()) items.push({ label: L.copy, role: 'copy' });
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
+  });
 }
 function showWindow() { if (!win) createWindow(); else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } }
 function closeOrHide() { if (store.settings.minimizeToTray && tray && win) win.hide(); else quitApp(); }

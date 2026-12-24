@@ -27,7 +27,7 @@ async function run({ win, engine, store, dir, pushData, app }) {
   store.data.profiles[0].favorite = true; store.data.profiles[2].favorite = true;
   store.data.selectedId = store.data.profiles[0].id;
   Object.assign(store.settings, { language: 'fa', theme: 'dark', splitMode: 'exclude', splitApps: [{ name: 'chrome.exe' }, { name: 'Telegram.exe' }] });
-  win.setSize(420, 880); win.showInactive();
+  win.setSize(504, 880); win.showInactive();
   const js = (code) => win.webContents.executeJavaScript(code, true);
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const shot = async (name) => { await wait(900); const img = await win.webContents.capturePage(); fs.writeFileSync(path.join(dir, name + '.png'), img.toPNG()); console.log('screenshot', name); };
@@ -54,8 +54,55 @@ async function run({ win, engine, store, dir, pushData, app }) {
     store.settings.theme = 'dark'; pushData(); await wait(300);
     await js("window.__ui.renderAll();window.__ui.go('locations')"); await shot('14-locations-dark-en');
     await js("window.__ui.go('home')"); await js(fakeOn); await shot('15-home-dark-en-on');
+    // ---- clipboard round trips through the real UI / IPC
+    const { nativeImage } = require('electron');
+    const clip = require('./clip');
+    const checks = {};
+    const count = () => store.data.profiles.length;
+    const link = `trojan://clip-pass@clip.example.net:443?sni=clip.example.net#Clipboard%20Test`;
+    let n0 = count();
+    await clip.writeText('\u200f  ' + link + '  ');
+    const peek = await js("window.api.invoke('clipboard:peek')");
+    checks.peek = !!(peek && peek.kind === 'config' && peek.name === 'Clipboard Test');
+    const r1 = await js("window.api.invoke('import:clipboard')");
+    checks.pasteText = !!(r1 && r1.added === 1) && count() === n0 + 1;
+    const added = store.data.profiles.find((p) => p.name === 'Clipboard Test');
+    await clip.writeText('');
+    await js(`window.api.invoke('profiles:export', [${JSON.stringify(added ? added.id : '')}])`);
+    checks.copyLink = (await clip.readText()) === link;
+    const QR = require('qrcode');
+    const link2 = `vless://${U}@qr.example.net:443?security=tls&sni=qr.example.net#QR%20Image`;
+    n0 = count();
+    await clip.writeImage(nativeImage.createFromDataURL(await QR.toDataURL(link2, { margin: 2, width: 420 })));
+    const r2 = await js("window.api.invoke('import:clipboard')");
+    checks.pasteQrImage = !!(r2 && r2.added === 1) && count() === n0 + 1;
+    // QR code visible on screen (shown in a separate window)
+    try {
+      const { BrowserWindow } = require('electron');
+      const link3 = `trojan://scr@screen.example.net:443?sni=screen.example.net#Screen%20QR`;
+      const qw = new BrowserWindow({ width: 460, height: 480, x: 560, y: 40, frame: false, alwaysOnTop: true, backgroundColor: '#ffffff' });
+      await qw.loadURL('data:text/html,' + encodeURIComponent(`<body style="margin:0;display:grid;place-items:center;height:100vh;background:#fff"><img width="400" height="400" src="${await QR.toDataURL(link3, { margin: 3, width: 400 })}"></body>`));
+      await wait(1200);
+      n0 = count();
+      const r3 = await js("window.api.invoke('import:qrScreen')");
+      qw.destroy();
+      checks.scanScreenQr = !!(r3 && r3.added === 1) && count() === n0 + 1;
+      if (process.platform !== 'win32' && !checks.scanScreenQr) { console.log('screen capture unavailable on this platform, skipping'); delete checks.scanScreenQr; }
+    } catch (e) { if (process.platform === 'win32') checks.scanScreenQr = false; console.log('screen qr error', e.message); }
+    // real paste keystroke path into a text field
+    await clip.writeText(link);
+    await js("window.__ui.go('locations'); document.querySelector('[data-act=add]').click()"); await wait(700);
+    await js("document.querySelector('[data-act=add-manual]').click()"); await wait(700);
+    await js("document.querySelector('.dialog textarea').focus()");
+    win.focus(); win.webContents.focus(); win.webContents.paste(); await wait(500);
+    checks.pasteIntoField = (await js("document.querySelector('.dialog textarea').value")) === link;
+    await shot('16-manual-paste');
+    await js("document.querySelector('.scrim').dispatchEvent(new MouseEvent('mousedown',{bubbles:true}))");
     const errs = await js('window.__errors || []');
-    fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify({ ok: true, errors: errs }));
+    const failed = Object.keys(checks).filter((k) => !checks[k]);
+    console.log('clipboard checks', JSON.stringify(checks));
+    if (failed.length) { fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify({ ok: false, error: 'clipboard checks failed: ' + failed.join(', '), checks, errors: errs })); await engine.disconnect().catch(() => {}); app.exit(0); return; }
+    fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify({ ok: true, errors: errs, checks }));
   } catch (e) {
     fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify({ ok: false, error: String(e && e.stack || e) }));
   }

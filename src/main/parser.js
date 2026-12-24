@@ -337,6 +337,20 @@ function parseCustomJson(text, name) {
   };
 }
 
+// Xray configs are often shared as JSON with // and /* */ comments or trailing commas.
+function stripJsonComments(src) {
+  let out = ''; let inStr = false; let i = 0;
+  while (i < src.length) {
+    const c = src[i]; const n = src[i + 1];
+    if (inStr) { out += c; if (c === '\\') { out += n || ''; i += 2; continue; } if (c === '"') inStr = false; i++; continue; }
+    if (c === '"') { inStr = true; out += c; i++; continue; }
+    if (c === '/' && n === '/') { while (i < src.length && src[i] !== '\n') i++; continue; }
+    if (c === '/' && n === '*') { i += 2; while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i++; i += 2; continue; }
+    out += c; i++;
+  }
+  return out.replace(/,(\s*[}\]])/g, '$1');
+}
+
 const HANDLERS = {
   vless: parseVless, vmess: parseVmess, trojan: parseTrojan, ss: parseSs,
   hysteria2: parseHysteria2, hy2: parseHysteria2, tuic: parseTuic,
@@ -345,7 +359,7 @@ const HANDLERS = {
 const LINK_RE = /^(vless|vmess|trojan|ss|hysteria2|hy2|tuic|socks5?|wireguard|wg):\/\//i;
 
 function parseLink(link) {
-  link = String(link || '').trim();
+  link = String(link || '').replace(/[\uFEFF\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '').trim();
   const m = LINK_RE.exec(link);
   if (!m) throw new Error('unsupported link');
   const p = HANDLERS[m[1].toLowerCase()](link);
@@ -360,14 +374,16 @@ function isSubscriptionUrl(s) { return /^https?:\/\/\S+$/i.test(String(s || '').
 // Accepts: many links (newline separated), base64 of the same, a JSON config or JSON array of configs.
 function parseMany(text) {
   const profiles = []; const errors = [];
-  let t = String(text || '').replace(/^\uFEFF/, '').trim();
+  let t = String(text || '').replace(/[\uFEFF\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, '').trim();
   if (!t) return { profiles, errors };
   if (!LINK_RE.test(t) && !t.startsWith('{') && !t.startsWith('[') && looksBase64(t)) {
     try { const d = b64decode(t); if (/:\/\//.test(d) || d.trim().startsWith('{')) t = d.trim(); } catch { /* keep */ }
   }
+  if (/^\/[/*]/.test(t)) { const c = stripJsonComments(t).trim(); if (c.startsWith('{') || c.startsWith('[')) t = c; }
   if (t.startsWith('{') || t.startsWith('[')) {
     try {
-      const j = JSON.parse(t);
+      let j;
+      try { j = JSON.parse(t); } catch { j = JSON.parse(stripJsonComments(t)); }
       const arr = Array.isArray(j) ? j : [j];
       for (const item of arr) {
         try { const p = parseCustomJson(JSON.stringify(item)); p.raw = JSON.stringify(item); profiles.push(p); } catch (e) { errors.push({ line: '(json)', error: e.message }); }
@@ -378,12 +394,24 @@ function parseMany(text) {
       return { profiles, errors };
     }
   }
+  // links may be embedded in other text; each one runs up to the next link or the end of its line
+  const START = /(?:^|[\s"'<>(\[,;])((?:vless|vmess|trojan|ss|hysteria2|hy2|tuic|socks5?|wireguard|wg):\/\/)/gi;
   for (const rawLine of t.split(/[\r\n]+/)) {
     const line = rawLine.trim();
     if (!line) continue;
-    const tokens = LINK_RE.test(line) && !/\s(vless|vmess|trojan|ss|hysteria2|hy2|tuic):\/\//i.test(line) ? [line] : line.split(/\s+/);
-    for (const tok of tokens) {
-      if (!LINK_RE.test(tok)) { if (/^[a-z0-9+.-]+:\/\//i.test(tok) && !/^https?:/i.test(tok)) errors.push({ line: tok.slice(0, 60), error: 'unsupported protocol: ' + tok.split(':')[0] }); continue; }
+    const starts = []; let m;
+    START.lastIndex = 0;
+    while ((m = START.exec(line)) !== null) { starts.push(m.index + m[0].length - m[1].length); START.lastIndex = m.index + m[0].length; }
+    if (!starts.length) {
+      const other = /^([a-z][a-z0-9+.-]*):\/\//i.exec(line);
+      if (other && !/^https?$/i.test(other[1])) errors.push({ line: line.slice(0, 60), error: 'unsupported protocol: ' + other[1] });
+      continue;
+    }
+    for (let i = 0; i < starts.length; i++) {
+      let tok = line.slice(starts[i], i + 1 < starts.length ? starts[i + 1] : line.length).trim().replace(/["'<>)\],;]+$/, '');
+      // a name after "#" may contain spaces; anything before it may not
+      const hash = tok.indexOf('#'); const sp = tok.search(/\s/);
+      if (sp >= 0 && (hash < 0 || sp < hash)) tok = tok.slice(0, sp);
       try { profiles.push(parseLink(tok)); } catch (e) { errors.push({ line: tok.slice(0, 60), error: e.message }); }
     }
   }

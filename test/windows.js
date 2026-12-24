@@ -24,7 +24,7 @@ const URL204 = 'http://www.gstatic.com/generate_204';
 let pass = 0; let fail = 0;
 const ok = (name, cond, extra) => { if (cond) { pass++; console.log('  ok   ' + name + (extra ? '  ' + extra : '')); } else { fail++; console.log('  FAIL ' + name + (extra ? '  ' + extra : '')); } return cond; };
 const tryReq = async (url, opts) => { try { return await nu.request(url, Object.assign({ timeout: 8000 }, opts)); } catch (e) { return { status: 0, error: e.message }; } };
-const adapterExists = async () => (await ps(`if (Get-NetAdapter -Name '${TUN_NAME}' -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }`)).code === 0;
+const adapterExists = async (name) => (await ps(`if (Get-NetAdapter -Name '${name || TUN_NAME}' -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }`)).code === 0;
 
 async function main() {
   const admin = await isAdmin();
@@ -83,7 +83,7 @@ async function main() {
         const a0 = accepted();
         const st = await engine.connect(profile);
         ok(`tun [${core}] connected`, st.state === 'connected');
-        ok(`tun [${core}] adapter`, await adapterExists());
+        ok(`tun [${core}] adapter`, await adapterExists(engine.tunName));
         let r = null; for (let i = 0; i < 4; i++) { r = await tryReq(URL204); if (r.status === 204) break; await nu.sleep(1500); }
         ok(`tun [${core}] direct request via tunnel`, r.status === 204, 'status ' + r.status + ' ' + (r.ms || r.error));
         const h = await tryReq('https://www.cloudflare.com/cdn-cgi/trace');
@@ -97,6 +97,56 @@ async function main() {
       const r2 = await tryReq(URL204);
       ok(`tun [${core}] network restored after disconnect`, r2.status === 204, 'status ' + r2.status);
     }
+
+    // ---- C2. recovery: first TUN attempt fails, the engine retries with a fresh adapter
+    try {
+      process.env.SIMORGH_TEST_TUN_FAIL = '1';
+      settings.mode = 'tun'; settings.core = 'xray';
+      const st = await engine.connect(profile);
+      ok('tun retry: connected after a failed first attempt', st.state === 'connected' && st.attempt === 2, 'attempt ' + st.attempt + ', adapter ' + engine.tunName);
+      ok('tun retry: fallback adapter exists', engine.tunName !== TUN_NAME && await adapterExists(engine.tunName));
+      const r = await tryReq(URL204);
+      ok('tun retry: traffic flows', r.status === 204, 'status ' + r.status);
+    } catch (e) { ok('tun retry', false, e.detail || e.message); dump(); }
+    delete process.env.SIMORGH_TEST_TUN_FAIL;
+    await engine.disconnect(); await nu.sleep(1000);
+
+    // ---- C3. driver repair must leave the machine able to connect again
+    try {
+      const tunwin = require('../src/main/tunwin');
+      const rep = await tunwin.repair();
+      ok('tun repair: runs', rep.ok, JSON.stringify(rep));
+      settings.core = 'singbox';
+      const st = await engine.connect(profile);
+      const r = await tryReq(URL204);
+      ok('tun repair: TUN works after driver reinstall', st.state === 'connected' && r.status === 204, 'status ' + r.status + ', attempt ' + st.attempt);
+    } catch (e) { ok('tun repair', false, e.detail || e.message); dump(); }
+    await engine.disconnect(); await nu.sleep(1000);
+
+    // ---- C4. switching servers and settings while connected
+    try {
+      settings.mode = 'proxy'; settings.core = 'auto';
+      const p2 = parseLink(`vless://${U}@127.0.0.1:${SP}?type=ws&path=%2Fws#second`);
+      await engine.connect(profile);
+      const st2 = await engine.connect(p2);
+      const r = await tryReq(URL204, { proxyPort: st2.port });
+      ok('switch server while connected', st2.state === 'connected' && st2.profileId === p2.id && r.status === 204 && engine.procs.filter((x) => !x.exited).length === 1, 'status ' + r.status);
+      settings.mode = 'manual';
+      const st3 = await engine.connect(p2);
+      const reg = await sysproxy.get();
+      const r3 = await tryReq(URL204, { proxyPort: st3.port });
+      ok('port-only mode leaves the system proxy untouched', reg.enable === before.enable && r3.status === 204, JSON.stringify(reg.enable));
+      settings.mode = 'tun';
+      const st4 = await engine.connect(p2);
+      const r4 = await tryReq(URL204);
+      ok('switch proxy -> TUN while connected', st4.state === 'connected' && r4.status === 204, 'status ' + r4.status);
+      settings.mode = 'proxy';
+      const st5 = await engine.connect(p2);
+      await nu.sleep(800);
+      const r5 = await tryReq(URL204, { proxyPort: st5.port }); const r6 = await tryReq(URL204);
+      ok('switch TUN -> proxy while connected', r5.status === 204 && r6.status === 204 && !(await adapterExists(engine.tunName || TUN_NAME)), `proxy ${r5.status}, direct ${r6.status}`);
+    } catch (e) { ok('switching', false, e.detail || e.message); dump(); }
+    await engine.disconnect(); await nu.sleep(800);
 
     // ---- D. split tunneling: curl.exe bypasses the tunnel, node does not
     try {

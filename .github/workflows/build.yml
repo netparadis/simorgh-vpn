@@ -68,7 +68,9 @@ jobs:
         run: node scripts/pack.js
       - name: Smoke test the packaged Simorgh.exe
         run: node test/app-smoke.js dist\Simorgh\Simorgh.exe
-      - name: UI walk-through screenshots (packaged app)
+      - name: Smoke test the packaged Simorgh.exe in TUN mode
+        run: node test/app-smoke.js dist\Simorgh\Simorgh.exe --tun
+      - name: UI walk-through, clipboard checks and screenshots (packaged app)
         shell: pwsh
         run: |
           $env:SIMORGH_DATA = Join-Path $env:RUNNER_TEMP 'shots-data'

@@ -120,4 +120,15 @@ test('country detection', () => {
   assert.strictEqual(geo.fromName('[US] fast'), 'US'); assert.strictEqual(geo.fromName('my server'), null); assert.strictEqual(geo.fromName('IP 1.2.3.4'), null);
   assert.strictEqual(geo.lookupIp('8.8.8.8'), 'US');
 });
+test('clipboard-style input: invisible marks, embedded links, commented json', () => {
+  const l1 = `vless://${U}@a.example:443?security=tls#name with spaces`; const l2 = 'trojan://p@b.example:443#two';
+  let r = parser.parseMany('\u200f' + l1);
+  assert.strictEqual(r.profiles.length, 1); assert.strictEqual(r.profiles[0].name, 'name with spaces');
+  r = parser.parseMany('config: ' + l2 + ' ' + l1 + '\nsecond line "' + l2 + '"');
+  assert.strictEqual(r.profiles.length, 3); assert.strictEqual(r.profiles[0].name, 'two'); assert.strictEqual(r.profiles[1].name, 'name with spaces');
+  r = parser.parseMany('// my config\n{ "outbounds": [ { "protocol": "vless", /* c */ "settings": { "address": "x.example", "port": 443, "id": "' + U + '" }, "tag": "p//q", }, ] }');
+  assert.strictEqual(r.profiles.length, 1); assert.strictEqual(r.profiles[0].address, 'x.example');
+  r = parser.parseMany('  ' + l2 + '   trailing words');
+  assert.strictEqual(r.profiles.length, 1); assert.strictEqual(r.profiles[0].name, 'two   trailing words');
+});
 console.log(`unit: ${n} tests passed`);

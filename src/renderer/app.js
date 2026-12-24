@@ -4,7 +4,8 @@ window.addEventListener('error', (e) => window.__errors.push(String(e.message)))
 window.addEventListener('unhandledrejection', (e) => window.__errors.push(String(e.reason && e.reason.message || e.reason)));
 (function () {
   const { t, num } = window.I18N;
-  const api = window.api;
+  // every IPC failure is surfaced; nothing fails silently
+  const api = { on: window.api.on, invoke: (...a) => window.api.invoke(...a).catch((e) => { toast('err', t('eERROR'), String(e && e.message || e).replace(/^Error invoking remote method 'app': /, '').slice(0, 200)); return null; }) };
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -113,14 +114,16 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   function showConnError(r) {
     const code = r.code || 'ERROR';
     if (code === 'NO_PROFILE') { toast('info', t('eNO_PROFILE')); openAdd(); return; }
-    const needAdmin = code === 'NEED_ADMIN';
+    const needAdmin = code === 'NEED_ADMIN'; const tunFail = code === 'TUN_FAILED';
     const msg = t('e' + code) === 'e' + code ? t('eERROR') : t('e' + code);
-    const sc = openOverlay(`<div class="dialog"><h3>${ic(needAdmin ? 'shield-alert' : 'triangle-alert')}${t('errTitle')}</h3><p>${esc(msg)}</p>${r.detail && !needAdmin ? `<pre>${esc(String(r.detail).slice(0, 900))}</pre>` : ''}<div class="actions">${!needAdmin ? `<button class="btn ghost sm" data-x="logs">${t('sLogs')}</button>` : ''}<button class="btn ghost sm" data-x="close">${t('close')}</button>${needAdmin ? `<button class="btn primary sm" data-x="admin">${ic('shield-check')}${t('relaunchAdmin')}</button>` : ''}</div></div>`, true);
+    const sc = openOverlay(`<div class="dialog"><h3>${ic(needAdmin ? 'shield-alert' : 'triangle-alert')}${t('errTitle')}</h3><p>${esc(msg)}</p>${tunFail ? `<p style="font-size:12.5px;line-height:1.9">${t('tunHelp')}</p>` : ''}${r.detail && !needAdmin ? `<pre>${esc(String(r.detail).slice(0, 900))}</pre>` : ''}<div class="actions">${tunFail ? `<button class="btn tonal sm" data-x="repair">${ic('bolt')}${t('tunRepair')}</button><button class="btn primary sm" data-x="proxy">${t('useProxyMode')}</button>` : ''}${!needAdmin && !tunFail ? `<button class="btn ghost sm" data-x="logs">${t('sLogs')}</button>` : ''}<button class="btn ghost sm" data-x="close">${t('close')}</button>${needAdmin ? `<button class="btn primary sm" data-x="admin">${ic('shield-check')}${t('relaunchAdmin')}</button>` : ''}</div></div>`, true);
     sc.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-x]'); if (!b) return;
       closeOverlay();
       if (b.dataset.x === 'logs') { go('settings'); openSub('logs'); }
-      if (b.dataset.x === 'admin') { const x = await api.invoke('admin:relaunch', true); if (!x.ok && x.error === 'dev') toast('info', t('devOnly')); }
+      if (b.dataset.x === 'admin') { const x = await api.invoke('admin:relaunch', true) || {}; if (!x.ok && x.error === 'dev') toast('info', t('devOnly')); }
+      if (b.dataset.x === 'proxy') { await setS({ mode: 'proxy' }); updateHome(); toggleConn(); }
+      if (b.dataset.x === 'repair') { toast('info', t('tunRepairing')); const x = await api.invoke('tun:repair'); if (x && x.ok) { toast('ok', t('tunRepaired')); toggleConn(); } else toast('err', t('eERROR'), x && x.error); }
     });
   }
   async function toggleConn() {
@@ -129,12 +132,12 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     if (s === 'disconnecting') return;
     if (!profiles().length) { openAdd(); return; }
     const r = await api.invoke('conn:connect', S.data.selectedId);
-    if (!r.ok) showConnError(r);
+    if (r && !r.ok) showConnError(r);
   }
   async function selectProfile(id, connectNow) {
     const r = await api.invoke('profiles:select', id);
     if (r && r.ok === false && r.code) { showConnError(r); return; }
-    if (connectNow && S.status.state === 'disconnected') { const x = await api.invoke('conn:connect', id); if (!x.ok) showConnError(x); }
+    if (connectNow && S.status.state === 'disconnected') { const x = await api.invoke('conn:connect', id); if (x && !x.ok) showConnError(x); }
   }
   async function setS(patch) {
     Object.assign(S.data.settings, patch);
@@ -175,10 +178,11 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       ${opt('add-file', 'folder-open', '', 'fromFile', 'fromFileSub')}</div>`);
   }
   function openManual() {
-    const sc = openOverlay(`<div class="dialog"><h3 style="margin-bottom:12px">${t('manualTitle')}</h3><textarea class="textarea" autofocus placeholder="${esc(t('manualPh'))}"></textarea><div class="actions" style="margin-top:14px"><button class="btn ghost sm" data-x="0">${t('cancel')}</button><button class="btn primary sm" data-x="1">${t('import')}</button></div></div>`, true);
+    const sc = openOverlay(`<div class="dialog"><h3 style="margin-bottom:12px">${t('manualTitle')}</h3><textarea class="textarea" autofocus placeholder="${esc(t('manualPh'))}"></textarea><div class="actions" style="margin-top:14px"><button class="btn tonal sm" data-x="p" style="margin-inline-end:auto">${ic('clipboard-paste')}${t('paste')}</button><button class="btn ghost sm" data-x="0">${t('cancel')}</button><button class="btn primary sm" data-x="1">${t('import')}</button></div></div>`, true);
     sc.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-x]'); if (!b) return;
       if (b.dataset.x === '0') { closeOverlay(); return; }
+      if (b.dataset.x === 'p') { const tx = await api.invoke('clipboard:read'); if (tx) $('textarea', sc).value = tx; return; }
       const v = $('textarea', sc).value; if (!v.trim()) return;
       reportImport(await api.invoke('import:text', v));
     });
@@ -195,7 +199,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       if (sub) { await api.invoke('subs:edit', sub.id, { name: n, url: u }); closeOverlay(); return; }
       if (!/^https?:\/\/\S+$/i.test(u)) { toast('err', t('badUrl')); return; }
       b.disabled = true; b.innerHTML = `<span class="spinner"></span>${t('updating')}`;
-      const r = await api.invoke('subs:add', { url: u, name: n });
+      const r = await api.invoke('subs:add', { url: u, name: n }) || { ok: false };
       if (r.ok) { closeOverlay(); toast('ok', t('subUpdated', { n: num(r.count) })); S.filter = 'sub:' + r.id; go('locations'); setTimeout(() => api.invoke('ping:run', null), 400); } else {
         b.disabled = false; b.textContent = t('addSub');
         toast('err', r.code === 'DUP' ? t('subDup') : r.code === 'BAD_URL' ? t('badUrl') : r.code === 'SUB_EMPTY' ? t('nothingValid') : t('subFailed'), r.code === 'FETCH' ? r.detail : '');
@@ -211,7 +215,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     sc.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-x]'); if (!b) return;
       if (b.dataset.x === '0') { closeOverlay(); return; }
-      const r = await api.invoke('profiles:edit', id, { name: $('#edName', sc).value, raw: $('#edRaw', sc).value });
+      const r = await api.invoke('profiles:edit', id, { name: $('#edName', sc).value, raw: $('#edRaw', sc).value }) || { ok: false };
       if (r.ok) closeOverlay(); else toast('err', t('linkNotAdded'), r.error);
     });
   }
@@ -302,10 +306,10 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     const s = S.status;
     if (s.state === 'connected') {
       pill.className = 'pill on';
-      const ip = s.ipInfo ? `<span class="sep"></span><span class="ipv ltr">${esc(s.ipInfo.ip)}</span>` : '';
+      const ip = s.ipInfo ? `<span class="sep"></span><span class="ipv ltr" data-act="copy-ip" style="cursor:pointer" title="${t('copyLink')}">${esc(s.ipInfo.ip)}</span>` : '';
       pill.innerHTML = `${ic('shield-check')}<span class="timer ltr" id="timer">${fmtTimer(Date.now() - s.since)}</span>${ip}`;
     } else if (s.state === 'connecting' || s.state === 'disconnecting') {
-      pill.className = 'pill busy'; pill.innerHTML = `<span class="spinner" style="border-top-color:var(--amber)"></span><span>${t(s.state)}</span>`;
+      pill.className = 'pill busy'; pill.innerHTML = `<span class="spinner" style="border-top-color:var(--amber)"></span><span>${s.state === 'connecting' && s.attempt > 1 ? t('tunRetry', { n: num(s.attempt) }) : t(s.state)}</span>`;
     } else { pill.className = 'pill off'; pill.innerHTML = `<span class="dot"></span><span>${t('notProtected')}</span>`; }
     const kb = $('#ksBanner');
     if (kb) kb.innerHTML = s.killSwitch && s.state === 'disconnected' ? `<div class="ks-banner">${ic('shield-alert')}<span>${t('ksBlocked')}</span><button class="btn" data-act="ks-release">${t('ksRelease')}</button></div>` : '';
@@ -336,6 +340,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     $('#v-locations').innerHTML = `
       <div class="page-head"><h1>${t('locations')}</h1>
         <button class="head-btn icon ${S.sortPing ? 'active' : ''}" data-act="sort" title="${t('sortByPing')}">${ic('gauge')}</button>
+        <button class="head-btn icon" data-act="add-clip" title="${t('pasteClipboard')} (Ctrl+V)">${ic('clipboard-paste')}</button>
         <button class="head-btn rp" data-act="ping-all" id="pingAll"></button></div>
       <label class="search">${ic('search')}<input id="q" placeholder="${esc(t('searchPh'))}" value="${esc(S.query)}"></label>
       <div class="chips" id="chips"></div>
@@ -417,7 +422,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   }
   async function updateSubs(id) {
     const ids = id ? [id] : S.data.subs.map((x) => x.id); ids.forEach((i) => S.busySubs.add(i)); renderSubs();
-    const r = await api.invoke('subs:update', id || null);
+    const r = await api.invoke('subs:update', id || null) || { results: [] };
     ids.forEach((i) => S.busySubs.delete(i)); renderSubs();
     const okc = r.results.filter((x) => x.ok); const bad = r.results.filter((x) => !x.ok);
     if (okc.length) toast('ok', t('subUpdated', { n: num(okc.reduce((a, x) => a + x.count, 0)) }));
@@ -501,7 +506,8 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
         <div class="group-title">TUN</div><div class="card">
         ${srow('network', '', t('aStack'), '', sel('tunStack', [['mixed', 'mixed'], ['system', 'system'], ['gvisor', 'gvisor']], s.tunStack))}
         ${srow('gauge', '', t('aMtu'), '', mini('tunMtu', s.tunMtu, 90))}
-        ${srow('shield-check', 'green', t('aStrict'), t('aStrictD'), sw('strictRoute', s.strictRoute))}</div>
+        ${srow('shield-check', 'green', t('aStrict'), t('aStrictD'), sw('strictRoute', s.strictRoute))}
+        ${isWin() ? srow('bolt', 'amber', t('tunRepair'), t('tunRepairD'), `<button class="btn tonal sm" data-act="tun-repair">${t('tunRepairBtn')}</button>`) : ''}</div>
         <div class="group-title">${t('ping')}</div><div class="card">
         ${srow('activity', '', t('aPingMode'), '', sel('pingMode', [['real', t('aPingReal')], ['tcp', t('aPingTcp')]], s.pingMode))}
         <div class="sblock"><label class="field" style="margin:0"><span>${t('aTestUrl')}</span><input class="input ltr" data-k="testUrl" value="${esc(s.testUrl)}"></label></div>
@@ -523,7 +529,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   function logLine(l) { const c = /\b(error|fatal|failed)\b/i.test(l.text) ? 'e' : /\bwarn/i.test(l.text) ? 'w' : l.src === 'app' ? 'a' : ''; return `<div class="${c}">${esc(l.text)}</div>`; }
   async function loadLogs() {
     const box = $('#logBox'); if (!box) return;
-    const logs = await api.invoke('logs:get');
+    const logs = await api.invoke('logs:get') || [];
     box.innerHTML = logs.length ? logs.map(logLine).join('') : `<span style="opacity:.6">${t('logsEmpty')}</span>`;
     const sc = box.parentElement; sc.scrollTop = sc.scrollHeight;
   }
@@ -560,6 +566,8 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     lang: async () => { await setS({ language: st().language === 'fa' ? 'en' : 'fa' }); renderAll(); },
     'set-mode': async (el) => { if (st().mode === el.dataset.v) return; await setS({ mode: el.dataset.v }); updateHome(); },
     'ks-release': () => api.invoke('conn:releaseKs'),
+    'copy-ip': async () => { if (S.status.ipInfo) { await api.invoke('clipboard:write', S.status.ipInfo.ip); toast('ok', t('copied'), S.status.ipInfo.ip); } },
+    'tun-repair': async () => { if (!(await confirmDlg(t('tunRepairQ'), t('tunRepair')))) return; toast('info', t('tunRepairing')); const x = await api.invoke('tun:repair'); if (x && x.ok) toast('ok', t('tunRepaired')); else toast('err', t('eERROR'), x && x.error); },
     add: openAdd, 'add-clip': async () => reportImport(await api.invoke('import:clipboard')), 'add-sub': () => openSubDialog(''),
     'add-screen': async () => reportImport(await api.invoke('import:qrScreen')), 'add-qrimg': async () => reportImport(await api.invoke('import:qrImage')),
     'add-manual': openManual, 'add-file': async () => reportImport(await api.invoke('import:file')),
@@ -582,13 +590,13 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     sw: async (el) => { const k = el.dataset.k; const v = !st()[k]; el.classList.toggle('on', v); await setS({ [k]: v }); if (k === 'reduceMotion') applyChrome(); renderSettingsKeepScroll(); },
     seg: async (el) => { const k = el.dataset.k; await setS({ [k]: el.dataset.v }); if (k === 'language') { renderAll(); return; } renderSettingsKeepScroll(); },
     'open-sub': (el) => openSub(el.dataset.v), 'close-sub': closeSub,
-    'app-pick': async () => { const list = await api.invoke('apps:pick'); if (!list.length) return; const cur = (st().splitApps || []).slice(); for (const a of list) if (!cur.find((c) => c.name.toLowerCase() === a.name.toLowerCase())) cur.push(a); await setS({ splitApps: cur, splitMode: st().splitMode === 'off' ? 'exclude' : st().splitMode }); renderSubpage(); },
+    'app-pick': async () => { const list = await api.invoke('apps:pick') || []; if (!list.length) return; const cur = (st().splitApps || []).slice(); for (const a of list) if (!cur.find((c) => c.name.toLowerCase() === a.name.toLowerCase())) cur.push(a); await setS({ splitApps: cur, splitMode: st().splitMode === 'off' ? 'exclude' : st().splitMode }); renderSubpage(); },
     'app-add-name': async () => { const v = $('#appName').value.trim().replace(/^.*[\\/]/, ''); if (!v) return; const cur = (st().splitApps || []).slice(); if (!cur.find((c) => c.name.toLowerCase() === v.toLowerCase())) cur.push({ name: v }); await setS({ splitApps: cur, splitMode: st().splitMode === 'off' ? 'exclude' : st().splitMode }); renderSubpage(); },
     'app-del': async (el) => { const cur = (st().splitApps || []).slice(); cur.splice(Number(el.dataset.i), 1); await setS({ splitApps: cur }); renderSubpage(); },
-    'logs-copy': async () => { const logs = await api.invoke('logs:get'); await api.invoke('clipboard:write', logs.map((l) => l.text).join('\n')); toast('ok', t('copied')); },
+    'logs-copy': async () => { const logs = await api.invoke('logs:get') || []; await api.invoke('clipboard:write', logs.map((l) => l.text).join('\n')); toast('ok', t('copied')); },
     'logs-clear': async () => { await api.invoke('logs:clear'); loadLogs(); },
     'open-data': () => api.invoke('open:dataDir'),
-    'relaunch-admin': async () => { const x = await api.invoke('admin:relaunch'); if (!x.ok && x.error === 'dev') toast('info', t('devOnly')); },
+    'relaunch-admin': async () => { const x = await api.invoke('admin:relaunch') || {}; if (!x.ok && x.error === 'dev') toast('info', t('devOnly')); },
     reset: async () => { if (await confirmDlg(t('resetQ'), t('delete'), true)) { await api.invoke('data:reset'); toast('ok', t('deleted')); } },
     quit: () => api.invoke('app:quit'),
   };
