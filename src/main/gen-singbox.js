@@ -159,7 +159,7 @@ function buildSingbox(profile, s, o) {
   if (o.tun) {
     cfg.inbounds.push({
       type: 'tun', tag: 'tun-in', interface_name: o.tunName || 'simorgh-tun',
-      address: s.ipv6 ? ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'] : ['172.19.0.1/30'], mtu: s.tunMtu || 9000,
+      address: s.ipv6 ? [o.tunAddr4 || '172.19.0.1/30', o.tunAddr6 || 'fdfe:dcba:9876::1/126'] : [o.tunAddr4 || '172.19.0.1/30'], mtu: s.tunMtu || 9000,
       auto_route: true, strict_route: s.strictRoute !== false, stack: s.tunStack || 'mixed',
     });
   }

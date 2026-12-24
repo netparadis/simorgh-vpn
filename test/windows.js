@@ -98,6 +98,36 @@ async function main() {
       ok(`tun [${core}] network restored after disconnect`, r2.status === 204, 'status ' + r2.status);
     }
 
+    // ---- C0. another adapter already owns the classic 172.19.0.1 tunnel address (as other VPN clients leave behind)
+    let nic = '';
+    try {
+      nic = (await ps("(Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | Select-Object -First 1).Name")).out.trim() || (await ps("(Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object -First 1).Name")).out.trim();
+      const add = await ps(`New-NetIPAddress -InterfaceAlias '${nic}' -IPAddress 172.19.0.1 -PrefixLength 30 -SkipAsSource $true -ErrorAction Stop | Out-Null`);
+      const tunwin = require('../src/main/tunwin');
+      const used = await tunwin.usedAddresses();
+      ok('address conflict: 172.19.0.1 is seen as taken', add.code === 0 && used.includes('172.19.0.1'), `nic ${nic}, ${used.length} addresses`);
+      // the old fixed address must reproduce the reported failure...
+      process.env.SIMORGH_TEST_TUN_ADDR = '172.19.0.1/30'; settings.mode = 'tun'; settings.core = 'singbox';
+      let oldErr = null; try { await engine.connect(profile); } catch (e) { oldErr = e; }
+      delete process.env.SIMORGH_TEST_TUN_ADDR;
+      ok('address conflict: fixed 172.19.0.1 reproduces "object already exists"', !!oldErr && oldErr.code === 'TUN_FAILED' && /already exists/i.test(oldErr.detail || ''), oldErr ? String(oldErr.detail).split('\n').pop().slice(-90) : 'connected?!');
+      ok('address conflict: diagnostics attached to the error', !!(oldErr && oldErr.diagnostics && /172\.19\.0\.1/.test(oldErr.diagnostics)));
+      await engine.disconnect().catch(() => {}); await nu.sleep(800);
+      // ...and the automatic address selection must avoid it
+      for (const core of ['xray', 'singbox']) {
+        settings.mode = 'tun'; settings.core = core;
+        const st = await engine.connect(profile);
+        let r = null; for (let i = 0; i < 4; i++) { r = await tryReq(URL204); if (r.status === 204) break; await nu.sleep(1500); }
+        ok(`address conflict: TUN [${core}] connects on the first attempt`, st.state === 'connected' && st.attempt === 1 && r.status === 204, `attempt ${st.attempt}, status ${r.status}`);
+        await engine.disconnect(); await nu.sleep(1000);
+      }
+      const diag = await tunwin.diagnose();
+      ok('diagnostics report', /--- adapters/.test(diag) && /172\.19\.0\.1/.test(diag), diag.length + ' chars');
+    } catch (e) { ok('address conflict', false, e.detail || e.message); dump(); }
+    await engine.disconnect().catch(() => {});
+    if (nic) await ps(`Remove-NetIPAddress -InterfaceAlias '${nic}' -IPAddress 172.19.0.1 -Confirm:$false -ErrorAction SilentlyContinue`);
+    await nu.sleep(800);
+
     // ---- C2. recovery: first TUN attempt fails, the engine retries with a fresh adapter
     try {
       process.env.SIMORGH_TEST_TUN_FAIL = '1';

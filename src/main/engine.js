@@ -185,13 +185,24 @@ class Engine extends EventEmitter {
       const variants = tun
         ? [{ tunName: TUN_NAME, tunMtu: s.tunMtu || 9000, tunStack: process.env.SIMORGH_TEST_TUN_FAIL ? 'broken' : (s.tunStack || 'mixed') }, { tunName: TUN_NAME + '-' + rnd(), tunMtu: 1500, tunStack: 'gvisor' }, { tunName: TUN_NAME + '-' + rnd(), tunMtu: 1500, tunStack: 'gvisor' }]
         : [{}];
+      // never reuse an address that some other adapter (another VPN, a ghost device) already owns
+      let usedAddrs = []; const triedAddrs = [];
+      if (tun) usedAddrs = await tunwin.usedAddresses().catch(() => []);
       if (tun && isWin) await tunwin.cleanupGhosts();
       let mixedPort = 0;
       for (let i = 0; i < variants.length; i++) {
         try {
+          if (tun) {
+            variants[i].tunAddr4 = process.env.SIMORGH_TEST_TUN_ADDR || tunwin.pickTunAddress(usedAddrs, triedAddrs); triedAddrs.push(variants[i].tunAddr4.split('/')[0]);
+            variants[i].tunAddr6 = `fd${rnd().slice(0, 2)}:${rnd()}:${rnd()}::1/126`;
+          }
           mixedPort = await this.startCores(profile, s, pick, variants[i], my);
           break;
         } catch (e) {
+          if (e.code === 'TUN_FAILED' && i === variants.length - 1 && isWin) {
+            const d = await tunwin.diagnose().catch(() => '');
+            if (d) { this.log('app', '===== TUN diagnostics ====='); for (const line of d.split(/\r?\n/)) this.log('diag', line); e.diagnostics = d; }
+          }
           if (e.code !== 'TUN_FAILED' || i === variants.length - 1 || my !== this.opId) throw e;
           this.log('app', `TUN start failed (attempt ${i + 1}): ${String(e.detail || '').split('\n').pop()} -- retrying with a fresh adapter`);
           await this.killProcs();
@@ -234,11 +245,12 @@ class Engine extends EventEmitter {
     const tun = s0.mode === 'tun';
     const s = Object.assign({}, s0, tun ? { tunMtu: variant.tunMtu, tunStack: variant.tunStack } : {});
     this.tunName = tun ? variant.tunName : null;
+    if (tun) this.log('app', `TUN adapter ${variant.tunName}, address ${variant.tunAddr4}, mtu ${variant.tunMtu}, stack ${variant.tunStack}`);
       const mixedPort = await this.pickPort(s.mixedPort || 10808);
       const [apiPort, relayPort, clash2] = await nu.getFreePorts(3);
       const directProcesses = [...this.coreNames(), this.ctx.appExeName].filter(Boolean);
       const serverDomains = [profile.address];
-      const common = { ruleSetDir: path.join(this.ctx.coresDir, 'rule-sets'), directProcesses, serverDomains, tunName: this.tunName || TUN_NAME };
+      const common = { ruleSetDir: path.join(this.ctx.coresDir, 'rule-sets'), directProcesses, serverDomains, tunName: this.tunName || TUN_NAME, tunAddr4: variant.tunAddr4, tunAddr6: variant.tunAddr6 };
       let mainRec; let tunRec = null;
       if (pick.core === 'xray') {
         const cfg = genX.buildXray(profile, s, { mixedPort, metricsPort: apiPort, relayPort });

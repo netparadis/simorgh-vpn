@@ -153,7 +153,7 @@ async function doConnect(id) {
   const p = findProfile(id || store.data.selectedId) || store.data.profiles[0];
   if (!p) return { ok: false, code: 'NO_PROFILE' };
   if (store.data.selectedId !== p.id) { store.data.selectedId = p.id; store.save(); pushData(); }
-  try { await engine.connect(p); afterConnect(); return { ok: true }; } catch (e) { return { ok: false, code: e.code || 'ERROR', detail: e.detail || e.message }; }
+  try { await engine.connect(p); afterConnect(); return { ok: true }; } catch (e) { return { ok: false, code: e.code || 'ERROR', detail: e.detail || e.message, diagnostics: e.diagnostics || '' }; }
 }
 
 // ---- QR helpers
@@ -366,6 +366,7 @@ const handlers = {
     app.requestSingleInstanceLock();
     return r;
   },
+  'tun:diagnose': async () => require('./tunwin').diagnose(),
   'tun:repair': async () => { await engine.disconnect(); return require('./tunwin').repair(); },
   'open:external': async (url) => { if (/^https?:\/\//i.test(String(url))) shell.openExternal(String(url)); return true; },
   'open:dataDir': async () => { shell.openPath(dataDir); return true; },
