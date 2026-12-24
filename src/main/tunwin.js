@@ -38,7 +38,7 @@ async function usedAddresses() {
   const set = new Set();
   for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === 'IPv4') set.add(a.address);
   if (isWin) {
-    const r = await ps("$a = @(); $a += (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue).IPAddress; $a += (Get-NetIPAddress -AddressFamily IPv4 -PolicyStore PersistentStore -ErrorAction SilentlyContinue).IPAddress; ($a | Where-Object { $_ } | Sort-Object -Unique) -join ','", { timeout: 20000 });
+    const r = await ps("$a = @(); try { Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop | ForEach-Object { $a += [string]$_.IPAddress } } catch {}; try { Get-CimInstance Win32_NetworkAdapterConfiguration -ErrorAction Stop | ForEach-Object { foreach ($ip in $_.IPAddress) { if ($ip -match '^\\d+\\.') { $a += [string]$ip } } } } catch {}; Write-Output ($a -join ',')", { timeout: 25000 });
     for (const x of String(r.out || '').trim().split(',')) if (/^\d+\.\d+\.\d+\.\d+$/.test(x.trim())) set.add(x.trim());
   }
   return [...set];
