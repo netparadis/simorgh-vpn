@@ -99,13 +99,18 @@ async function main() {
     }
 
     // ---- C0. another adapter already owns the classic 172.19.0.1 tunnel address (as other VPN clients leave behind)
-    let nic = '';
+    let other = null;
     try {
-      nic = (await ps("(Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | Select-Object -First 1).Name")).out.trim() || (await ps("(Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object -First 1).Name")).out.trim();
-      const add = await ps(`New-NetIPAddress -InterfaceAlias '${nic}' -IPAddress 172.19.0.1 -PrefixLength 30 -SkipAsSource $true -ErrorAction Stop | Out-Null`);
+      // "another VPN client": a separate sing-box holding 172.19.0.1/30 on its own adapter (no routes)
+      fs.writeFileSync(path.join(tmp, 'other.json'), JSON.stringify({ log: { level: 'warn' }, inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'other-vpn', address: ['172.19.0.1/30'], auto_route: false, stack: 'gvisor' }], outbounds: [{ type: 'direct', tag: 'direct' }] }));
+      other = cp.spawn(path.join(coresDir, 'sing-box.exe'), ['run', '-c', path.join(tmp, 'other.json'), '-D', tmp], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      let olog = ''; other.stdout.on('data', (d) => { olog += d; }); other.stderr.on('data', (d) => { olog += d; });
+      for (let i = 0; i < 60 && !/sing-box started/.test(olog) && other.exitCode === null; i++) await nu.sleep(500);
+      const add = { code: /sing-box started/.test(olog) ? 0 : 1 };
+      if (add.code) console.log(olog);
       const tunwin = require('../src/main/tunwin');
       const used = await tunwin.usedAddresses();
-      ok('address conflict: 172.19.0.1 is seen as taken', add.code === 0 && used.includes('172.19.0.1'), `nic ${nic}, ${used.length} addresses`);
+      ok('address conflict: 172.19.0.1 is seen as taken', add.code === 0 && used.includes('172.19.0.1'), `${used.length} addresses`);
       // the old fixed address must reproduce the reported failure...
       process.env.SIMORGH_TEST_TUN_ADDR = '172.19.0.1/30'; settings.mode = 'tun'; settings.core = 'singbox';
       let oldErr = null; try { await engine.connect(profile); } catch (e) { oldErr = e; }
@@ -125,7 +130,7 @@ async function main() {
       ok('diagnostics report', /--- adapters/.test(diag) && /172\.19\.0\.1/.test(diag), diag.length + ' chars');
     } catch (e) { ok('address conflict', false, e.detail || e.message); dump(); }
     await engine.disconnect().catch(() => {});
-    if (nic) await ps(`Remove-NetIPAddress -InterfaceAlias '${nic}' -IPAddress 172.19.0.1 -Confirm:$false -ErrorAction SilentlyContinue`);
+    if (other) { try { other.kill(); } catch { /* gone */ } }
     await nu.sleep(800);
 
     // ---- C2. recovery: first TUN attempt fails, the engine retries with a fresh adapter
