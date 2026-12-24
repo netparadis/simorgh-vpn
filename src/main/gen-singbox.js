@@ -124,6 +124,13 @@ function matchers(entries) {
 }
 function domainOnly(m) { if (!m) return null; const c = Object.assign({}, m); delete c.ip_cidr; return Object.keys(c).length ? c : null; }
 
+// Windows image names are case-insensitive, so match them with a case-insensitive path regex.
+function procMatch(names) {
+  const list = names.filter(Boolean);
+  if (list.length && list.every((n) => /\.exe$/i.test(n))) return { process_path_regex: list.map((n) => '(?i)(^|[\\\\/])' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$') };
+  return { process_name: list };
+}
+
 function dnsServer(tag, addr, extra) {
   const d = parseDns(addr);
   if (d.type === 'local') return { tag, type: 'local' };
@@ -152,7 +159,7 @@ function buildSingbox(profile, s, o) {
   if (o.tun) {
     cfg.inbounds.push({
       type: 'tun', tag: 'tun-in', interface_name: o.tunName || 'simorgh-tun',
-      address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'], mtu: s.tunMtu || 9000,
+      address: s.ipv6 ? ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'] : ['172.19.0.1/30'], mtu: s.tunMtu || 9000,
       auto_route: true, strict_route: s.strictRoute !== false, stack: s.tunStack || 'mixed',
     });
   }
@@ -198,10 +205,10 @@ function buildSingbox(profile, s, o) {
   if (s.sniffing !== false || o.tun) rules.push({ action: 'sniff' });
   rules.push({ protocol: 'dns', action: 'hijack-dns' });
   if (o.tun) {
-    if (o.directProcesses && o.directProcesses.length) rules.push({ process_name: o.directProcesses, outbound: 'direct' });
+    if (o.directProcesses && o.directProcesses.length) rules.push(Object.assign(procMatch(o.directProcesses), { outbound: 'direct' }));
     const apps = (s.splitApps || []).map((a) => (typeof a === 'string' ? a : a.name)).filter(Boolean);
-    if (apps.length && s.splitMode === 'exclude') rules.push({ process_name: apps, outbound: 'direct' });
-    if (apps.length && s.splitMode === 'include') rules.push({ process_name: apps, invert: true, outbound: 'direct' });
+    if (apps.length && s.splitMode === 'exclude') rules.push(Object.assign(procMatch(apps), { outbound: 'direct' }));
+    if (apps.length && s.splitMode === 'include') rules.push(Object.assign(procMatch(apps), { invert: true, outbound: 'direct' }));
   }
   if (!chain) {
     if (blockM) rules.push(Object.assign({}, blockM, { action: 'reject' }));

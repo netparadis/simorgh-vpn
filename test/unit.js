@@ -100,7 +100,8 @@ test('routing + dns generation', () => {
   assert.strictEqual(sb.outbounds[0].transport.max_early_data, 2048); assert.strictEqual(sb.outbounds[0].transport.path, '/w'); assert.strictEqual(sb.outbounds[0].tls.fragment, true);
   assert.strictEqual(sb.dns.servers[0].type, 'tls'); assert.strictEqual(sb.dns.servers[0].domain_resolver, 'dns-direct'); assert.strictEqual(sb.dns.servers[1].server, '8.8.8.8');
   assert.deepStrictEqual(sb.dns.rules[0], { domain: ['srv.example.com'], server: 'dns-direct' });
-  assert.ok(sb.route.rules.find((r) => r.process_name && r.invert === true && r.outbound === 'direct'));
+  assert.ok(sb.route.rules.find((r) => r.process_path_regex && r.invert === true && r.outbound === 'direct'));
+  assert.ok(new RegExp(sb.route.rules.find((r) => r.invert).process_path_regex[0].replace('(?i)', ''), 'i').test('C:\\Program Files\\X\\A.EXE'));
   assert.ok(sb.inbounds.find((i) => i.type === 'tun' && i.auto_route && i.strict_route));
   const chain = genS.buildSingbox(null, s, { tun: true, chainSocksPort: 7, ruleSetDir: rsDir, directProcesses: ['xray.exe'], serverDomains: [] });
   assert.strictEqual(chain.outbounds[0].type, 'socks'); assert.strictEqual(chain.outbounds[0].server_port, 7); assert.ok(!chain.inbounds.find((i) => i.type === 'mixed'));
