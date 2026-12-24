@@ -202,10 +202,11 @@ function buildSingbox(profile, s, o) {
 
   // ---- route
   const rules = [];
+  // the cores' own traffic (including their DNS) must leave directly and never be re-captured
+  if (o.tun && o.directProcesses && o.directProcesses.length) rules.push(Object.assign(procMatch(o.directProcesses), { outbound: 'direct' }));
   if (s.sniffing !== false || o.tun) rules.push({ action: 'sniff' });
   rules.push({ protocol: 'dns', action: 'hijack-dns' });
   if (o.tun) {
-    if (o.directProcesses && o.directProcesses.length) rules.push(Object.assign(procMatch(o.directProcesses), { outbound: 'direct' }));
     const apps = (s.splitApps || []).map((a) => (typeof a === 'string' ? a : a.name)).filter(Boolean);
     if (apps.length && s.splitMode === 'exclude') rules.push(Object.assign(procMatch(apps), { outbound: 'direct' }));
     if (apps.length && s.splitMode === 'include') rules.push(Object.assign(procMatch(apps), { invert: true, outbound: 'direct' }));
