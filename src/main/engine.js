@@ -10,7 +10,7 @@ const genS = require('./gen-singbox');
 const nu = require('./netutil');
 const sysproxy = require('./sysproxy');
 const killswitch = require('./killswitch');
-const { isAdmin, run, isWin } = require('./winutil');
+const { isAdmin, run, isWin, ps } = require('./winutil');
 const tunwin = require('./tunwin');
 const crypto = require('crypto');
 
@@ -121,6 +121,11 @@ class Engine extends EventEmitter {
       if (!p || !p.pid) continue;
       if (isWin) await run('taskkill', ['/F', '/PID', String(p.pid), '/FI', `IMAGENAME eq ${p.name}.exe`], { timeout: 8000 });
       else { try { const cmd = fs.readFileSync(`/proc/${p.pid}/cmdline`, 'utf8'); if (cmd.includes(this.ctx.coresDir)) process.kill(p.pid); } catch { /* not running */ } }
+    }
+    // also stop any orphaned core that was started from this app's own cores folder
+    if (isWin) {
+      const dir = this.ctx.coresDir.replace(/'/g, "''");
+      await ps(`Get-Process -Name xray,sing-box -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith('${dir}', [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue`, { timeout: 15000 });
     }
     this.persist.set('pids', []);
     const sp = this.persist.get('sysProxyPrev');
