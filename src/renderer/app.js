@@ -120,7 +120,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       const b = e.target.closest('[data-x]'); if (!b) return;
       closeOverlay();
       if (b.dataset.x === 'logs') { go('settings'); openSub('logs'); }
-      if (b.dataset.x === 'admin') { const x = await api.invoke('admin:relaunch'); if (!x.ok && x.error === 'dev') toast('info', t('devOnly')); }
+      if (b.dataset.x === 'admin') { const x = await api.invoke('admin:relaunch', true); if (!x.ok && x.error === 'dev') toast('info', t('devOnly')); }
     });
   }
   async function toggleConn() {
@@ -641,6 +641,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       if (S.view === 'locations') renderList(); if (S.view === 'subs') renderSubs();
       if (S.view === 'settings' && document.activeElement && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) renderSettingsKeepScroll();
     } else if (type === 'status') onStatus(payload);
+    else if (type === 'connError') showConnError(payload);
     else if (type === 'stats') {
       S.stats = payload; S.hist.up.push(payload.up); S.hist.down.push(payload.down);
       if (S.hist.up.length > 60) { S.hist.up.shift(); S.hist.down.shift(); }

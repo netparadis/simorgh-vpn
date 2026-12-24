@@ -354,10 +354,10 @@ const handlers = {
   },
   'logs:get': async () => engine.logs.slice(-600),
   'logs:clear': async () => { engine.logs.length = 0; return true; },
-  'admin:relaunch': async () => {
+  'admin:relaunch': async (connectAfter) => {
     if (!packaged) return { ok: false, error: 'dev' };
     app.releaseSingleInstanceLock();
-    const r = await relaunchAsAdmin(process.execPath, ['--elevated']);
+    const r = await relaunchAsAdmin(process.execPath, connectAfter ? ['--elevated', '--connect'] : ['--elevated']);
     if (r.ok) { quitting = true; await engine.disconnect({ keepKs: true }).catch(() => {}); app.exit(0); return { ok: true }; }
     app.requestSingleInstanceLock();
     return r;
@@ -474,6 +474,12 @@ if (!app.requestSingleInstanceLock() && !flag('elevated')) {
     fillCountries(store.data.profiles);
     scheduleSubs();
     if (flag('screenshots')) { require('./screenshots').run({ win, engine, store, dir: String(flag('screenshots')), pushData, app }); return; }
-    if (store.settings.autoConnect && store.data.profiles.length) setTimeout(() => doConnect(), 800);
+    if ((store.settings.autoConnect || flag('connect')) && store.data.profiles.length) {
+      setTimeout(async () => {
+        const r = await doConnect();
+        // a failed automatic connection must not stay invisible in the tray
+        if (!r.ok) { showWindow(); setTimeout(() => push('connError', r), 600); }
+      }, 900);
+    }
   });
 }
