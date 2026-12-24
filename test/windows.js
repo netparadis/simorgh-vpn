@@ -102,7 +102,7 @@ async function main() {
     let other = null;
     try {
       // "another VPN client": a separate sing-box holding 172.19.0.1/30 on its own adapter (no routes)
-      fs.writeFileSync(path.join(tmp, 'other.json'), JSON.stringify({ log: { level: 'warn' }, inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'other-vpn', address: ['172.19.0.1/30'], auto_route: false, stack: 'gvisor' }], outbounds: [{ type: 'direct', tag: 'direct' }] }));
+      fs.writeFileSync(path.join(tmp, 'other.json'), JSON.stringify({ log: { level: 'info' }, inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'other-vpn', address: ['172.19.0.1/30'], auto_route: false, stack: 'gvisor' }], outbounds: [{ type: 'direct', tag: 'direct' }] }));
       other = cp.spawn(path.join(coresDir, 'sing-box.exe'), ['run', '-c', path.join(tmp, 'other.json'), '-D', tmp], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       let olog = ''; other.stdout.on('data', (d) => { olog += d; }); other.stderr.on('data', (d) => { olog += d; });
       for (let i = 0; i < 60 && !/sing-box started/.test(olog) && other.exitCode === null; i++) await nu.sleep(500);
@@ -110,7 +110,7 @@ async function main() {
       if (add.code) console.log(olog);
       const tunwin = require('../src/main/tunwin');
       const used = await tunwin.usedAddresses();
-      ok('address conflict: second adapter with 172.19.0.1 is up', add.code === 0, 'addresses seen: ' + used.join(' '));
+      ok('address conflict: 172.19.0.1 on another adapter is detected', add.code === 0 && used.includes('172.19.0.1'), 'addresses seen: ' + used.join(' '));
       // the old fixed address must reproduce the reported failure...
       process.env.SIMORGH_TEST_TUN_ADDR = '172.19.0.1/30'; settings.mode = 'tun'; settings.core = 'singbox';
       let oldErr = null; try { await engine.connect(profile); } catch (e) { oldErr = e; }
