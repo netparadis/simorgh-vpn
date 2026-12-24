@@ -1,0 +1,122 @@
+'use strict';
+const assert = require('assert');
+const path = require('path');
+const parser = require('../src/main/parser');
+const genX = require('../src/main/gen-xray');
+const genS = require('../src/main/gen-singbox');
+const { resolveCore } = require('../src/main/engine');
+const { splitEntries, parseDns } = require('../src/main/rules');
+const { parseUserInfo, decodeTitle } = require('../src/main/subscription');
+const geo = require('../src/main/geo');
+
+let n = 0;
+const test = (name, fn) => { try { fn(); n++; } catch (e) { console.error('FAIL ' + name + '\n', e); process.exit(1); } };
+const U = '8f3a1b2c-1111-4222-8333-444455556666';
+const b64 = (s) => Buffer.from(s).toString('base64');
+
+test('vless reality', () => {
+  const p = parser.parseLink(`vless://${U}@de.example.net:443?type=tcp&security=reality&pbk=PUB&sid=ab12&sni=www.site.com&fp=firefox&flow=xtls-rprx-vision&spx=%2Fx#%F0%9F%87%A9%F0%9F%87%AA%20Germany%201`);
+  assert.strictEqual(p.protocol, 'vless'); assert.strictEqual(p.address, 'de.example.net'); assert.strictEqual(p.port, 443);
+  assert.strictEqual(p.uuid, U); assert.strictEqual(p.flow, 'xtls-rprx-vision'); assert.strictEqual(p.tls.type, 'reality');
+  assert.strictEqual(p.tls.publicKey, 'PUB'); assert.strictEqual(p.tls.shortId, 'ab12'); assert.strictEqual(p.tls.fingerprint, 'firefox'); assert.strictEqual(p.tls.spiderX, '/x');
+  assert.ok(p.name.includes('Germany 1'));
+});
+test('vless xhttp with extra + ipv6', () => {
+  const p = parser.parseLink(`vless://${U}@[2001:db8::1]:8443?type=xhttp&security=tls&sni=a.b&host=h.b&path=%2Fp%3Fx%3D1&mode=packet-up&alpn=h3%2Ch2&extra=%7B%22xmux%22%3A%7B%22maxConcurrency%22%3A8%7D%7D#x`);
+  assert.strictEqual(p.address, '2001:db8::1'); assert.strictEqual(p.port, 8443); assert.strictEqual(p.transport.type, 'xhttp');
+  assert.strictEqual(p.transport.path, '/p?x=1'); assert.strictEqual(p.transport.mode, 'packet-up'); assert.deepStrictEqual(p.tls.alpn, ['h3', 'h2']);
+  assert.deepStrictEqual(p.transport.extra, { xmux: { maxConcurrency: 8 } });
+  const c = genX.buildXray(p, {}, { mixedPort: 1 });
+  assert.strictEqual(c.outbounds[0].streamSettings.network, 'xhttp'); assert.deepStrictEqual(c.outbounds[0].streamSettings.xhttpSettings.extra, { xmux: { maxConcurrency: 8 } });
+  assert.strictEqual(genS.supports(p), false); assert.strictEqual(resolveCore(p, { core: 'singbox' }).core, 'xray');
+});
+test('vmess base64 json', () => {
+  const p = parser.parseLink('vmess://' + b64(JSON.stringify({ v: '2', ps: 'نام فارسی', add: 'v.example.com', port: 8080, id: U, aid: '0', net: 'grpc', path: 'svc', type: 'multi', tls: 'tls', sni: 's.example.com' })));
+  assert.strictEqual(p.name, 'نام فارسی'); assert.strictEqual(p.transport.type, 'grpc'); assert.strictEqual(p.transport.serviceName, 'svc'); assert.strictEqual(p.transport.multiMode, true); assert.strictEqual(p.tls.sni, 's.example.com');
+  const renamed = parser.renameRaw(p, 'New');
+  assert.strictEqual(parser.parseLink(renamed).name, 'New');
+});
+test('trojan / ss variants / hy2 / tuic / socks / wireguard', () => {
+  const t = parser.parseLink('trojan://p%40ss@t.example.com:443?sni=x.y#T');
+  assert.strictEqual(t.password, 'p@ss'); assert.strictEqual(t.tls.type, 'tls');
+  const s1 = parser.parseLink('ss://' + b64('aes-256-gcm:pw:with:colon') + '@1.2.3.4:8388#A%20B');
+  assert.strictEqual(s1.method, 'aes-256-gcm'); assert.strictEqual(s1.password, 'pw:with:colon'); assert.strictEqual(s1.name, 'A B');
+  const s2 = parser.parseLink('ss://' + b64('chacha20-ietf-poly1305:pw@5.6.7.8:443') + '#legacy');
+  assert.strictEqual(s2.address, '5.6.7.8'); assert.strictEqual(s2.port, 443);
+  const s3 = parser.parseLink('ss://2022-blake3-aes-128-gcm:' + encodeURIComponent('a+b/c==') + '@h.example:1/?#n');
+  assert.strictEqual(s3.password, 'a+b/c==');
+  const h = parser.parseLink('hy2://pw@h.example.com:443,20000-30000?insecure=1&obfs=salamander&obfs-password=o&sni=s#H');
+  assert.strictEqual(h.protocol, 'hysteria2'); assert.strictEqual(h.port, 443); assert.strictEqual(h.hy2.ports, '443,20000-30000'); assert.strictEqual(h.tls.allowInsecure, true);
+  assert.deepStrictEqual(genS.buildOutbound(h, {}, 'proxy').server_ports, ['443:443', '20000:30000']);
+  const tu = parser.parseLink(`tuic://${U}:pw@t.example.com:443?congestion_control=cubic&alpn=h3#T`);
+  assert.strictEqual(tu.password, 'pw'); assert.strictEqual(tu.tuic.congestion, 'cubic');
+  const so = parser.parseLink('socks://' + b64('user:pass') + '@9.9.9.9:1080#S');
+  assert.strictEqual(so.username, 'user'); assert.strictEqual(so.password, 'pass');
+  const w = parser.parseLink('wireguard://' + encodeURIComponent('PRIV=') + '@1.1.1.1:2408?publickey=' + encodeURIComponent('PUB=') + '&address=10.0.0.2,fd00::2&reserved=1,2,3#W');
+  assert.deepStrictEqual(w.wg.addresses, ['10.0.0.2/32', 'fd00::2/128']); assert.deepStrictEqual(w.wg.reserved, [1, 2, 3]);
+  assert.strictEqual(resolveCore(w, { core: 'auto' }).core, 'singbox');
+});
+test('parseMany: mixed text, base64 subscription body, json, errors', () => {
+  const links = [`vless://${U}@a.example:443?security=tls#one`, 'trojan://p@b.example:443#two'];
+  let r = parser.parseMany('some text\n' + links.join('\n') + '\nwireguardx://nope\nopenvpn://x@y:1');
+  assert.strictEqual(r.profiles.length, 2); assert.ok(r.errors.some((e) => /unsupported protocol/.test(e.error)));
+  r = parser.parseMany(b64(links.join('\r\n')));
+  assert.strictEqual(r.profiles.length, 2);
+  r = parser.parseMany(JSON.stringify({ remarks: 'my json', outbounds: [{ tag: 'p', protocol: 'vless', settings: { vnext: [{ address: 'j.example', port: 443, users: [{ id: U, encryption: 'none', flow: 'xtls-rprx-vision' }] }] }, streamSettings: { network: 'tcp', security: 'tls', tlsSettings: { serverName: 'j.example', allowInsecure: true } }, mux: { enabled: false } }, { tag: 'direct', protocol: 'freedom', settings: { domainStrategy: 'UseIP' } }] }));
+  assert.strictEqual(r.profiles.length, 1); assert.strictEqual(r.profiles[0].customCore, 'xray'); assert.strictEqual(r.profiles[0].name, 'my json'); assert.strictEqual(r.profiles[0].address, 'j.example');
+  const c = genX.buildXray(r.profiles[0], {}, { mixedPort: 1 });
+  assert.deepStrictEqual(c.outbounds[0].settings, { address: 'j.example', port: 443, id: U, encryption: 'none', flow: 'xtls-rprx-vision' });
+  assert.strictEqual(c.outbounds[0].streamSettings.network, 'raw'); assert.strictEqual(c.outbounds[0].mux, undefined); assert.strictEqual(c.outbounds[0].tag, 'proxy');
+  r = parser.parseMany(JSON.stringify({ outbounds: [{ type: 'vless', tag: 'x', server: 's.example', server_port: 443, uuid: U }] }));
+  assert.strictEqual(r.profiles[0].customCore, 'singbox');
+  assert.strictEqual(parser.parseMany('').profiles.length, 0); assert.strictEqual(parser.parseMany('{bad json').errors.length, 1);
+  assert.ok(parser.isSubscriptionUrl('https://x.example/sub?token=1')); assert.ok(!parser.isSubscriptionUrl('vless://x'));
+});
+test('core selection rules', () => {
+  const plain = parser.parseLink(`vless://${U}@pub.example.com:80?type=ws&path=%2F#p`);
+  assert.strictEqual(genX.needsRelay(plain), true); assert.strictEqual(resolveCore(plain, { core: 'auto' }).core, 'singbox');
+  assert.deepStrictEqual(resolveCore(plain, { core: 'xray' }), { core: 'xray', fallback: false });
+  const cfg = genX.buildXray(plain, {}, { mixedPort: 1, relayPort: 2 });
+  assert.strictEqual(cfg.outbounds[0].settings.address, '127.0.0.1'); assert.strictEqual(cfg.outbounds[0].streamSettings.wsSettings.host, 'pub.example.com');
+  assert.ok(cfg.inbounds.find((i) => i.protocol === 'dokodemo-door' && i.settings.address === 'pub.example.com'));
+  const insecure = parser.parseLink('trojan://p@t.example.com:443?allowInsecure=1#i');
+  assert.strictEqual(genX.supports(insecure), false); assert.strictEqual(resolveCore(insecure, { core: 'xray' }).core, 'singbox'); assert.strictEqual(resolveCore(insecure, { core: 'xray' }).fallback, true);
+  const hdr = parser.parseLink(`vless://${U}@h.example.com:80?type=tcp&headerType=http&host=x.com#h`);
+  assert.strictEqual(genS.supports(hdr), false); assert.strictEqual(resolveCore(hdr, { core: 'auto' }).core, 'xray');
+  const enc = parser.parseLink(`vless://${U}@e.example.com:443?type=tcp&encryption=mlkem768x25519plus.native.0rtt.KEY#e`);
+  assert.strictEqual(genS.supports(enc), false); assert.strictEqual(genX.needsRelay(enc), false);
+  assert.throws(() => resolveCore({ protocol: 'ssh', transport: { type: 'tcp' } }, {}), /unsupported/);
+});
+test('routing + dns generation', () => {
+  const p = parser.parseLink(`vless://${U}@srv.example.com:443?security=tls&type=ws&path=%2Fw%3Fed%3D2048#p`);
+  const s = { bypassIran: true, bypassLan: true, blockAds: true, blockQuic: true, directDomains: ['a.com', '10.0.0.0/8', 'full:b.com', 'keyword:kw'], blockDomains: ['x.com'], proxyDomains: ['p.com'], remoteDns: 'tls://dns.google', directDns: '8.8.8.8', splitMode: 'include', splitApps: [{ name: 'a.exe' }], fragment: true };
+  const x = genX.buildXray(p, s, { mixedPort: 1, metricsPort: 2 });
+  const tags = x.routing.rules.map((r) => r.outboundTag);
+  assert.deepStrictEqual(tags.slice(0, 2), ['block', 'proxy']); assert.ok(x.routing.rules.find((r) => r.ip && r.ip.includes('geoip:ir')));
+  assert.ok(x.routing.rules.find((r) => r.domain && r.domain.includes('full:b.com') && r.domain.includes('domain:a.com')));
+  assert.strictEqual(x.outbounds[0].streamSettings.finalmask.tcp[0].type, 'fragment'); assert.strictEqual(x.metrics.listen, '127.0.0.1:2');
+  const rsDir = path.join(__dirname, '..', 'cores', 'rule-sets');
+  const sb = genS.buildSingbox(p, s, { mixedPort: 1, clashPort: 2, tun: true, ruleSetDir: rsDir, directProcesses: ['xray.exe'], serverDomains: [p.address] });
+  assert.strictEqual(sb.outbounds[0].transport.max_early_data, 2048); assert.strictEqual(sb.outbounds[0].transport.path, '/w'); assert.strictEqual(sb.outbounds[0].tls.fragment, true);
+  assert.strictEqual(sb.dns.servers[0].type, 'tls'); assert.strictEqual(sb.dns.servers[0].domain_resolver, 'dns-direct'); assert.strictEqual(sb.dns.servers[1].server, '8.8.8.8');
+  assert.deepStrictEqual(sb.dns.rules[0], { domain: ['srv.example.com'], server: 'dns-direct' });
+  assert.ok(sb.route.rules.find((r) => r.process_name && r.invert === true && r.outbound === 'direct'));
+  assert.ok(sb.inbounds.find((i) => i.type === 'tun' && i.auto_route && i.strict_route));
+  const chain = genS.buildSingbox(null, s, { tun: true, chainSocksPort: 7, ruleSetDir: rsDir, directProcesses: ['xray.exe'], serverDomains: [] });
+  assert.strictEqual(chain.outbounds[0].type, 'socks'); assert.strictEqual(chain.outbounds[0].server_port, 7); assert.ok(!chain.inbounds.find((i) => i.type === 'mixed'));
+  assert.deepStrictEqual(splitEntries('a.com, *.b.com\n1.2.3.4 geosite:x').map((e) => e.kind), ['domain', 'domain', 'ip', 'geosite']);
+  assert.deepStrictEqual(parseDns('https://1.1.1.1/dns-query'), { type: 'https', host: '1.1.1.1', port: undefined, path: '/dns-query' });
+  assert.deepStrictEqual(parseDns('local'), { type: 'local' }); assert.strictEqual(parseDns('9.9.9.9:5353').port, 5353);
+});
+test('subscription headers', () => {
+  assert.deepStrictEqual(parseUserInfo('upload=10; download=20; total=100; expire=1700000000'), { upload: 10, download: 20, total: 100, expire: 1700000000 });
+  assert.strictEqual(parseUserInfo(''), null);
+  assert.strictEqual(decodeTitle('base64:' + b64('سرویس من')), 'سرویس من'); assert.strictEqual(decodeTitle('My%20Sub'), 'My Sub');
+});
+test('country detection', () => {
+  geo.init({ countries: path.join(__dirname, '..', 'src', 'renderer', 'assets', 'countries.json'), mmdb: path.join(__dirname, '..', 'src', 'renderer', 'assets', 'geo', 'country-ipv4.mmdb') });
+  assert.strictEqual(geo.fromName('🇩🇪 anything'), 'DE'); assert.strictEqual(geo.fromName('آلمان · فرانکفورت'), 'DE'); assert.strictEqual(geo.fromName('NL-Amsterdam-2'), 'NL');
+  assert.strictEqual(geo.fromName('[US] fast'), 'US'); assert.strictEqual(geo.fromName('my server'), null); assert.strictEqual(geo.fromName('IP 1.2.3.4'), null);
+  assert.strictEqual(geo.lookupIp('8.8.8.8'), 'US');
+});
+console.log(`unit: ${n} tests passed`);

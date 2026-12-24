@@ -1,0 +1,117 @@
+name: Build & Test
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-tests:
+    name: Tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run assets
+      - name: Download cores
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/fetch-cores.js
+      - name: Unit tests
+        run: node test/unit.js
+      - name: End-to-end protocol tests (real Xray + sing-box)
+        run: node test/e2e.js
+      - name: App smoke test
+        run: xvfb-run -a node test/app-smoke.js node_modules/.bin/electron --no-sandbox .
+
+  windows:
+    name: Windows build, tests & portable zip
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run assets
+      - name: Download cores
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/fetch-cores.js
+      - name: Unit tests
+        run: node test/unit.js
+      - name: End-to-end protocol tests (real Xray + sing-box)
+        run: node test/e2e.js
+      - name: Windows integration tests (system proxy, TUN, split tunneling, kill switch)
+        run: node test/windows.js
+      - name: Restore firewall (safety net)
+        if: always()
+        shell: pwsh
+        run: |
+          Get-NetFirewallRule -DisplayName 'Simorgh KS*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+          Set-NetFirewallProfile -All -DefaultOutboundAction Allow
+      - name: Package portable app
+        run: node scripts/pack.js
+      - name: Smoke test the packaged Simorgh.exe
+        run: node test/app-smoke.js dist\Simorgh\Simorgh.exe
+      - name: UI walk-through screenshots (packaged app)
+        shell: pwsh
+        run: |
+          $env:SIMORGH_DATA = Join-Path $env:RUNNER_TEMP 'shots-data'
+          $out = Join-Path $env:GITHUB_WORKSPACE 'screenshots'
+          $p = Start-Process -FilePath 'dist\Simorgh\Simorgh.exe' -ArgumentList "--screenshots=$out" -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw 'screenshot run timed out' }
+          Get-Content (Join-Path $out 'result.json')
+          $r = Get-Content (Join-Path $out 'result.json') | ConvertFrom-Json
+          if (-not $r.ok) { throw 'UI walk-through failed' }
+          if ($r.errors.Count -gt 0) { throw ('renderer errors: ' + ($r.errors -join '; ')) }
+      - name: Create zip
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force dist\Simorgh\data\* -Exclude README.txt -ErrorAction SilentlyContinue
+          $v = (Get-Content package.json | ConvertFrom-Json).version
+          "VERSION=$v" >> $env:GITHUB_ENV
+          Push-Location dist
+          7z a -tzip -mx=7 "..\Simorgh-$v-win-x64-portable.zip" Simorgh | Select-Object -Last 4
+          Pop-Location
+          Get-Item "Simorgh-$v-win-x64-portable.zip" | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Simorgh-win-x64-portable
+          path: Simorgh-*-win-x64-portable.zip
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: screenshots
+          if-no-files-found: ignore
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v$env:VERSION"
+          $zip = "Simorgh-$env:VERSION-win-x64-portable.zip"
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $zip --clobber
+          } else {
+            gh release create $tag $zip --title "Simorgh $env:VERSION" --notes-file extras/RELEASE-NOTES.md --target $env:GITHUB_SHA
+          }
+          exit 0

@@ -1,0 +1,160 @@
+'use strict';
+// Windows-only integration test (needs an elevated shell): system proxy, TUN mode with
+// both cores, split tunneling and the firewall kill switch — against a local Xray server.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const dns = require('dns').promises;
+const cp = require('child_process');
+
+if (process.platform !== 'win32') { console.log('windows test skipped on ' + process.platform); process.exit(0); }
+const root = path.join(__dirname, '..');
+const coresDir = process.env.SIMORGH_CORES || path.join(root, 'cores');
+const { parseLink } = require('../src/main/parser');
+const { Engine, TUN_NAME } = require('../src/main/engine');
+const nu = require('../src/main/netutil');
+const sysproxy = require('../src/main/sysproxy');
+const killswitch = require('../src/main/killswitch');
+const netinfo = require('../src/main/netinfo');
+const { ps, isAdmin } = require('../src/main/winutil');
+
+const U = '8f3a1b2c-1111-4222-8333-444455556666';
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'simorgh-win-'));
+const URL204 = 'http://www.gstatic.com/generate_204';
+let pass = 0; let fail = 0;
+const ok = (name, cond, extra) => { if (cond) { pass++; console.log('  ok   ' + name + (extra ? '  ' + extra : '')); } else { fail++; console.log('  FAIL ' + name + (extra ? '  ' + extra : '')); } return cond; };
+const tryReq = async (url, opts) => { try { return await nu.request(url, Object.assign({ timeout: 8000 }, opts)); } catch (e) { return { status: 0, error: e.message }; } };
+const adapterExists = async () => (await ps(`if (Get-NetAdapter -Name '${TUN_NAME}' -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }`)).code === 0;
+
+async function main() {
+  const admin = await isAdmin();
+  console.log('administrator:', admin);
+  const [SP] = await nu.getFreePorts(1);
+  fs.writeFileSync(path.join(tmp, 'server.json'), JSON.stringify({ log: { loglevel: 'info' }, inbounds: [{ listen: '127.0.0.1', port: SP, protocol: 'vless', settings: { clients: [{ id: U }], decryption: 'none' }, streamSettings: { network: 'ws', wsSettings: { path: '/ws' } } }], outbounds: [{ protocol: 'freedom' }] }));
+  const server = cp.spawn(path.join(coresDir, 'xray.exe'), ['run', '-c', path.join(tmp, 'server.json')], { cwd: coresDir, env: Object.assign({}, process.env, { XRAY_LOCATION_ASSET: coresDir }), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: false });
+  let slog = ''; server.stdout.on('data', (d) => { slog += d; }); server.stderr.on('data', (d) => { slog += d; });
+  // the config file is written right after spawn; restart if xray raced us
+  await nu.sleep(300);
+  let srv = server;
+  if (!(await nu.waitForPort(SP, { timeout: 6000, isDead: () => srv.exitCode !== null }))) {
+    srv = cp.spawn(path.join(coresDir, 'xray.exe'), ['run', '-c', path.join(tmp, 'server.json')], { cwd: coresDir, env: Object.assign({}, process.env, { XRAY_LOCATION_ASSET: coresDir }), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    srv.stdout.on('data', (d) => { slog += d; }); srv.stderr.on('data', (d) => { slog += d; });
+    if (!(await nu.waitForPort(SP, { timeout: 10000, isDead: () => srv.exitCode !== null }))) { console.log(slog); throw new Error('local server did not start'); }
+  }
+  const accepted = () => (slog.match(/ accepted /g) || []).length;
+  const profile = parseLink(`vless://${U}@127.0.0.1:${SP}?type=ws&path=%2Fws#local`);
+  const settings = { mode: 'proxy', core: 'xray', mixedPort: 0, bypassLan: true, bypassIran: true, blockAds: false, sniffing: true, logLevel: 'info', autoReconnect: false, remoteDns: 'https://1.1.1.1/dns-query', directDns: 'local', killSwitch: false, ksAllowLan: true, splitMode: 'off', splitApps: [], tunStack: 'mixed', tunMtu: 9000, strictRoute: true };
+  const state = {};
+  const engine = new Engine({ coresDir, runDir: path.join(tmp, 'run'), appExeName: '' }, () => settings, { get: (k) => state[k], set: (k, v) => { state[k] = v; } });
+  const dump = () => console.log(engine.logs.slice(-14).map((l) => '       ' + l.text).join('\n'));
+
+  try {
+    // ---- A. system proxy
+    const before = await sysproxy.get();
+    const s1 = await sysproxy.set(23456); const now = await sysproxy.get();
+    ok('system proxy set', s1.ok && now.enable === 1 && now.server === '127.0.0.1:23456', JSON.stringify(now));
+    await sysproxy.restore(s1.prev); const after = await sysproxy.get();
+    ok('system proxy restore', after.enable === before.enable && (after.server || '') === (before.enable ? before.server : ''), JSON.stringify(after));
+
+    // ---- B. proxy mode through the engine
+    for (const core of ['xray', 'singbox']) {
+      settings.mode = 'proxy'; settings.core = core;
+      try {
+        const st = await engine.connect(profile);
+        const reg = await sysproxy.get();
+        ok(`proxy mode [${core}] registry`, reg.enable === 1 && reg.server === '127.0.0.1:' + st.port, reg.server);
+        const r = await tryReq(URL204, { proxyPort: st.port });
+        ok(`proxy mode [${core}] request`, r.status === 204, 'status ' + r.status + ' ' + (r.ms || r.error));
+        const h = await tryReq('https://www.cloudflare.com/cdn-cgi/trace', { proxyPort: st.port });
+        ok(`proxy mode [${core}] https`, h.status === 200, 'status ' + h.status);
+        if (core === 'xray') { const info = await netinfo.ipInfo(st.port); ok('exit IP lookup', !!(info && info.ip), info ? `${info.countryCode} ${info.isp}` : 'null'); }
+      } catch (e) { ok(`proxy mode [${core}] connect`, false, (e.detail || e.message)); dump(); }
+      await engine.disconnect();
+      const reg2 = await sysproxy.get();
+      ok(`proxy mode [${core}] cleanup`, reg2.enable === before.enable, JSON.stringify(reg2));
+    }
+
+    if (!admin) { console.log('  (not elevated: skipping TUN / kill switch tests)'); return; }
+
+    // ---- C. TUN mode with both cores
+    for (const core of ['xray', 'singbox']) {
+      settings.mode = 'tun'; settings.core = core;
+      try {
+        const a0 = accepted();
+        const st = await engine.connect(profile);
+        ok(`tun [${core}] connected`, st.state === 'connected');
+        ok(`tun [${core}] adapter`, await adapterExists());
+        let r = null; for (let i = 0; i < 4; i++) { r = await tryReq(URL204); if (r.status === 204) break; await nu.sleep(1500); }
+        ok(`tun [${core}] direct request via tunnel`, r.status === 204, 'status ' + r.status + ' ' + (r.ms || r.error));
+        const h = await tryReq('https://www.cloudflare.com/cdn-cgi/trace');
+        ok(`tun [${core}] dns + https`, h.status === 200, 'status ' + h.status + ' ' + (h.error || ''));
+        await nu.sleep(500);
+        ok(`tun [${core}] traffic reached the server`, accepted() > a0, `accepted +${accepted() - a0}`);
+        if (r.status !== 204) dump();
+      } catch (e) { ok(`tun [${core}] connect`, false, (e.detail || e.message)); dump(); }
+      await engine.disconnect();
+      await nu.sleep(1500);
+      const r2 = await tryReq(URL204);
+      ok(`tun [${core}] network restored after disconnect`, r2.status === 204, 'status ' + r2.status);
+    }
+
+    // ---- D. split tunneling: curl.exe bypasses the tunnel, node does not
+    try {
+      const ips = await dns.resolve4('example.com');
+      const hits = () => ips.reduce((n, ip) => n + (slog.split(ip + ':80').length - 1), 0);
+      settings.mode = 'tun'; settings.core = 'singbox'; settings.splitMode = 'exclude'; settings.splitApps = [{ name: 'curl.exe' }];
+      await engine.connect(profile);
+      const h0 = hits();
+      const c = cp.spawnSync('curl.exe', ['-s', '-o', 'NUL', '-w', '%{http_code}', '--max-time', '10', '--resolve', `example.com:80:${ips[0]}`, 'http://example.com/'], { encoding: 'utf8' });
+      await nu.sleep(700);
+      const h1 = hits();
+      ok('split tunneling: excluded app works', /^(200|30\d)$/.test((c.stdout || '').trim()), 'http ' + (c.stdout || '').trim());
+      ok('split tunneling: excluded app bypassed the tunnel', h1 === h0, `server hits +${h1 - h0}`);
+      const viaNode = await new Promise((resolve) => { const req = require('http').get({ host: ips[0], port: 80, path: '/', headers: { Host: 'example.com' }, timeout: 8000 }, (res) => { res.resume(); resolve(res.statusCode); }); req.on('error', () => resolve(0)); req.on('timeout', () => { req.destroy(); resolve(0); }); });
+      await nu.sleep(700);
+      ok('split tunneling: other apps still use the tunnel', viaNode > 0 && hits() > h1, `http ${viaNode}, server hits +${hits() - h1}`);
+    } catch (e) { ok('split tunneling', false, e.detail || e.message); dump(); }
+    await engine.disconnect();
+    settings.splitMode = 'off'; settings.splitApps = [];
+    await nu.sleep(1000);
+
+    // ---- E. kill switch (TUN mode, so the CI runner itself keeps working while it is armed)
+    const policy0 = await killswitch.readPolicy();
+    const watchdog = setTimeout(() => { killswitch.disable(policy0); }, 90000);
+    try {
+      settings.mode = 'tun'; settings.core = 'singbox'; settings.killSwitch = true;
+      const st = await engine.connect(profile);
+      ok('kill switch: armed', st.killSwitch === true);
+      const pol = await killswitch.readPolicy();
+      ok('kill switch: outbound policy is Block', pol.length > 0 && pol.every((p) => p.out === 'Block'), JSON.stringify(pol));
+      const rules = await ps(`(Get-NetFirewallRule -DisplayName '${killswitch.PREFIX}*' | Measure-Object).Count`);
+      ok('kill switch: allow rules created', parseInt(rules.out.trim(), 10) >= 4, 'rules ' + rules.out.trim());
+      let r = null; for (let i = 0; i < 4; i++) { r = await tryReq(URL204); if (r.status === 204) break; await nu.sleep(1500); }
+      ok('kill switch: traffic flows while connected', r.status === 204, 'status ' + r.status + ' ' + (r.error || ''));
+      // simulate a crash of the core
+      for (const p of engine.procs) { try { p.child.kill(); } catch { /* gone */ } }
+      await nu.sleep(2500);
+      const blocked = await tryReq(URL204, { timeout: 5000 });
+      ok('kill switch: internet blocked after core crash', blocked.status === 0, 'status ' + blocked.status + ' ' + (blocked.error || ''));
+      ok('kill switch: still reported active', engine.getStatus().killSwitch === true && engine.getStatus().state === 'disconnected');
+      await engine.releaseKillSwitch();
+      await nu.sleep(1500);
+      let back = null; for (let i = 0; i < 4; i++) { back = await tryReq(URL204); if (back.status === 204) break; await nu.sleep(1500); }
+      ok('kill switch: internet restored after release', back.status === 204, 'status ' + back.status);
+      const pol2 = await killswitch.readPolicy();
+      ok('kill switch: firewall policy restored', JSON.stringify(pol2) === JSON.stringify(policy0), JSON.stringify(pol2));
+      const left = await ps(`(Get-NetFirewallRule -DisplayName '${killswitch.PREFIX}*' -ErrorAction SilentlyContinue | Measure-Object).Count`);
+      ok('kill switch: rules removed', parseInt(left.out.trim(), 10) === 0);
+    } catch (e) { ok('kill switch', false, e.detail || e.message); dump(); } finally {
+      clearTimeout(watchdog); settings.killSwitch = false;
+      await engine.disconnect().catch(() => {});
+      await killswitch.disable(policy0);
+    }
+  } finally {
+    await engine.disconnect().catch(() => {});
+    try { srv.kill(); } catch { /* gone */ }
+    try { server.kill(); } catch { /* gone */ }
+  }
+}
+
+main().then(() => { console.log(`\nwindows: ${pass} passed, ${fail} failed`); setTimeout(() => process.exit(fail ? 1 : 0), 300); }, (e) => { console.error(e); setTimeout(() => process.exit(2), 300); });

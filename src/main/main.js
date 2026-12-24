@@ -1,0 +1,479 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, clipboard, dialog, shell, screen, desktopCapturer, nativeTheme } = require('electron');
+const path = require('path');
+const fs = require('fs');
+
+const root = path.join(__dirname, '..', '..');
+const isWin = process.platform === 'win32';
+const packaged = app.isPackaged;
+const exeDir = packaged ? path.dirname(process.execPath) : root;
+const argv = process.argv.slice(1);
+const flag = (n) => { const a = argv.find((x) => x === '--' + n || x.startsWith('--' + n + '=')); return a ? (a.includes('=') ? a.slice(a.indexOf('=') + 1) : true) : null; };
+
+// ---- portable data directory: everything lives next to the executable
+function pickDataDir() {
+  const forced = process.env.SIMORGH_DATA || flag('data-dir');
+  const candidates = [typeof forced === 'string' ? forced : null, path.join(exeDir, 'data')].filter(Boolean);
+  for (const d of candidates) {
+    try { fs.mkdirSync(d, { recursive: true }); fs.accessSync(d, fs.constants.W_OK); const t = path.join(d, '.w'); fs.writeFileSync(t, ''); fs.unlinkSync(t); return d; } catch { /* next */ }
+  }
+  return path.join(app.getPath('appData'), 'Simorgh');
+}
+const dataDir = pickDataDir();
+app.setPath('userData', path.join(dataDir, 'browser'));
+app.setName('Simorgh');
+if (isWin) app.setAppUserModelId('com.simorgh.client');
+if (process.platform === 'linux') app.commandLine.appendSwitch('no-sandbox');
+
+const { Store } = require('./store');
+const { Engine, resolveCore } = require('./engine');
+const parser = require('./parser');
+const { fetchSubscription } = require('./subscription');
+const { testProfiles } = require('./ping');
+const netinfo = require('./netinfo');
+const geo = require('./geo');
+const autostart = require('./autostart');
+const { isAdmin, relaunchAsAdmin } = require('./winutil');
+const genX = require('./gen-xray');
+
+const assetsDir = path.join(__dirname, '..', 'renderer', 'assets');
+const coresDir = process.env.SIMORGH_CORES || path.join(exeDir, 'cores');
+const runDir = path.join(dataDir, 'run');
+geo.init({ countries: path.join(assetsDir, 'countries.json'), mmdb: path.join(assetsDir, 'geo', 'country-ipv4.mmdb') });
+
+const store = new Store(dataDir);
+const engine = new Engine({ coresDir, runDir, appExeName: packaged ? path.basename(process.execPath) : '' }, () => store.settings, { get: (k) => store.getState(k), set: (k, v) => store.setState(k, v) });
+
+let win = null; let tray = null; let quitting = false; let pingAbort = null; let admin = false; let versions = {};
+const T = {
+  fa: { show: 'نمایش سیمرغ', connect: 'اتصال', disconnect: 'قطع اتصال', quit: 'خروج', on: 'متصل', off: 'قطع' },
+  en: { show: 'Show Simorgh', connect: 'Connect', disconnect: 'Disconnect', quit: 'Quit', on: 'Connected', off: 'Disconnected' },
+};
+const tr = (k) => (T[store.settings.language] || T.fa)[k];
+
+function push(type, payload) { if (win && !win.isDestroyed()) win.webContents.send('push', type, payload); }
+function publicProfile(p) {
+  let core = null; let supported = true;
+  try { core = resolveCore(p, store.settings).core; } catch { supported = false; }
+  return {
+    id: p.id, name: String(p.name || '').replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '').replace(/^[\s|·\-_]+/, '').trim() || p.name, protocol: p.protocol, address: p.address, port: p.port, desc: parser.describe(p), subId: p.subId || null,
+    favorite: !!p.favorite, country: p.country || null, ping: p.ping === undefined ? null : p.ping, core, supported,
+    insecure: p.protocol !== 'custom' && genX.needsRelay(p), transport: p.transport && p.transport.type, security: p.tls && p.tls.type,
+  };
+}
+function snapshot() {
+  return {
+    settings: store.settings, profiles: store.data.profiles.map(publicProfile), subs: store.data.subs, selectedId: store.data.selectedId,
+    status: engine.getStatus(), admin, platform: process.platform, versions, appVersion: app.getVersion(), dataDir, coresDir,
+    cores: { xray: engine.hasCore('xray'), singbox: engine.hasCore('singbox') },
+  };
+}
+function pushData() { push('data', snapshot()); updateTray(); }
+const findProfile = (id) => store.data.profiles.find((p) => p.id === id);
+
+// ---- country detection (async, never blocks imports)
+async function fillCountries(list) {
+  let changed = false;
+  for (const p of list) {
+    if (p.country) continue;
+    const c = geo.fromName(p.name);
+    if (c) { p.country = c; changed = true; }
+  }
+  if (changed) { store.save(); pushData(); }
+  const pending = list.filter((p) => !p.country && p.address);
+  let n = 0;
+  await Promise.all(Array.from({ length: Math.min(8, pending.length) }, async () => {
+    while (n < pending.length) {
+      const p = pending[n++];
+      const c = await geo.fromAddress(p.address).catch(() => null);
+      if (c) { p.country = c; changed = true; }
+    }
+  }));
+  if (changed) { store.save(); pushData(); }
+}
+
+function addProfiles(list, subId) {
+  const existing = new Set(store.data.profiles.filter((p) => (p.subId || null) === (subId || null)).map((p) => p.raw));
+  let added = 0; let dup = 0;
+  for (const p of list) {
+    if (p.raw && existing.has(p.raw)) { dup++; continue; }
+    if (subId) p.subId = subId;
+    store.data.profiles.push(p); existing.add(p.raw); added++;
+  }
+  if (!store.data.selectedId && store.data.profiles.length) store.data.selectedId = store.data.profiles[0].id;
+  store.save();
+  fillCountries(list);
+  return { added, dup };
+}
+
+async function updateSub(sub) {
+  const st = engine.getStatus();
+  const res = await fetchSubscription(sub.url, st.state === 'connected' ? st.port : 0);
+  if (!res.profiles.length) throw Object.assign(new Error('empty'), { code: 'SUB_EMPTY' });
+  const old = store.data.profiles.filter((p) => p.subId === sub.id);
+  const byRaw = new Map(old.map((p) => [p.raw, p]));
+  const selectedOld = old.find((p) => p.id === store.data.selectedId);
+  for (const p of res.profiles) {
+    const o = byRaw.get(p.raw) || old.find((x) => x.name === p.name && x.address === p.address && x.port === p.port);
+    if (o) { p.id = o.id; p.favorite = o.favorite; p.ping = o.ping; p.country = o.country; }
+    p.subId = sub.id;
+  }
+  store.data.profiles = store.data.profiles.filter((p) => p.subId !== sub.id).concat(res.profiles);
+  if (selectedOld && !res.profiles.find((p) => p.id === selectedOld.id)) store.data.selectedId = res.profiles[0].id;
+  if (!store.data.selectedId) store.data.selectedId = res.profiles[0].id;
+  sub.info = res.info || null; sub.updatedAt = Date.now(); sub.count = res.profiles.length; sub.error = null;
+  if (res.title && (!sub.name || sub.autoName)) { sub.name = res.title; sub.autoName = true; }
+  if (res.supportUrl) sub.supportUrl = res.supportUrl;
+  if (res.webUrl) sub.webUrl = res.webUrl;
+  store.save();
+  fillCountries(res.profiles);
+  return { count: res.profiles.length };
+}
+
+async function afterConnect() {
+  const st = engine.getStatus();
+  if (st.state !== 'connected') return;
+  const port = st.port; const since = st.since;
+  const same = () => { const s = engine.getStatus(); return s.state === 'connected' && s.since === since; };
+  netinfo.delay(port, store.settings.testUrl).then((d) => {
+    if (!same()) return;
+    engine.setStatus({ delay: d });
+    const p = findProfile(st.profileId); if (p) { p.ping = d; store.save(); push('ping', { id: p.id, ms: d }); }
+  });
+  netinfo.ipInfo(port).then((info) => {
+    if (!same() || !info) return;
+    engine.setStatus({ ipInfo: info });
+    const p = findProfile(st.profileId);
+    if (p && info.countryCode && p.country !== info.countryCode) { p.country = info.countryCode; store.save(); pushData(); }
+  });
+}
+
+async function doConnect(id) {
+  const p = findProfile(id || store.data.selectedId) || store.data.profiles[0];
+  if (!p) return { ok: false, code: 'NO_PROFILE' };
+  if (store.data.selectedId !== p.id) { store.data.selectedId = p.id; store.save(); pushData(); }
+  try { await engine.connect(p); afterConnect(); return { ok: true }; } catch (e) { return { ok: false, code: e.code || 'ERROR', detail: e.detail || e.message }; }
+}
+
+// ---- QR helpers
+function scanBitmap(img) {
+  const jsQR = require('jsqr');
+  const { width, height } = img.getSize();
+  if (!width || !height) return null;
+  const buf = img.toBitmap();
+  const data = new Uint8ClampedArray(buf.length);
+  for (let i = 0; i < buf.length; i += 4) { data[i] = buf[i + 2]; data[i + 1] = buf[i + 1]; data[i + 2] = buf[i]; data[i + 3] = 255; }
+  const r = jsQR(data, width, height, { inversionAttempts: 'attemptBoth' });
+  return r && r.data ? r.data : null;
+}
+function scanImage(img) {
+  if (!img || img.isEmpty()) return null;
+  let r = scanBitmap(img);
+  if (!r) { const { width, height } = img.getSize(); if (width > 1400) r = scanBitmap(img.resize({ width: Math.round(width / 2), height: Math.round(height / 2), quality: 'best' })); }
+  return r;
+}
+
+async function importText(text) {
+  const t = String(text || '').trim();
+  if (!t) return { added: 0, errors: [], dup: 0 };
+  if (parser.isSubscriptionUrl(t)) return { subscriptionUrl: t };
+  const { profiles, errors } = parser.parseMany(t);
+  const r = addProfiles(profiles, null);
+  pushData();
+  return { added: r.added, dup: r.dup, errors: errors.slice(0, 20), firstId: profiles[0] && profiles[0].id };
+}
+
+const handlers = {
+  'state:get': async () => snapshot(),
+  'settings:set': async (patch) => {
+    const before = Object.assign({}, store.settings);
+    const allowed = Object.keys(require('./store').DEFAULT_SETTINGS);
+    for (const k of Object.keys(patch || {})) if (allowed.includes(k)) store.settings[k] = patch[k];
+    store.save();
+    if ('autoStart' in patch && patch.autoStart !== before.autoStart && packaged) { if (patch.autoStart) await autostart.enable(process.execPath); else await autostart.disable(); }
+    if ('theme' in patch && win) win.setBackgroundColor(bgColor());
+    pushData();
+    // settings that change the running tunnel need a reconnect
+    const live = ['mode', 'core', 'mixedPort', 'allowLan', 'killSwitch', 'ksAllowLan', 'splitMode', 'splitApps', 'bypassIran', 'bypassLan', 'blockAds', 'blockQuic', 'directDomains', 'proxyDomains', 'blockDomains', 'remoteDns', 'directDns', 'ipv6', 'sniffing', 'fragment', 'fragmentLength', 'fragmentDelay', 'mux', 'fingerprint', 'allowInsecure', 'tunStack', 'tunMtu', 'strictRoute', 'logLevel'];
+    const needs = live.some((k) => k in patch && JSON.stringify(patch[k]) !== JSON.stringify(before[k]));
+    const st = engine.getStatus();
+    if (needs && st.state === 'connected') { const r = await doConnect(st.profileId); return { ok: true, reconnected: true, connect: r }; }
+    if (needs && st.state === 'disconnected' && st.killSwitch && !store.settings.killSwitch) await engine.releaseKillSwitch();
+    return { ok: true };
+  },
+  'import:text': importText,
+  'import:clipboard': async () => {
+    const img = clipboard.readImage();
+    if (img && !img.isEmpty()) { const q = scanImage(img); if (q) return importText(q); }
+    return importText(String(clipboard.readText() || ''));
+  },
+  'clipboard:peek': async () => {
+    const t = String(clipboard.readText() || '').trim();
+    if (!t || t.length > 200000) return null;
+    if (parser.isSubscriptionUrl(t)) return { kind: 'sub', url: t };
+    const { profiles } = parser.parseMany(t.slice(0, 50000));
+    if (!profiles.length) return null;
+    const p = profiles[0];
+    return { kind: 'config', count: profiles.length, name: p.name, desc: parser.describe(p), country: geo.fromName(p.name), address: p.address + ':' + p.port };
+  },
+  'clipboard:write': async (text) => { clipboard.writeText(String(text || '')); return true; },
+  'import:qrImage': async () => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'webp', 'gif'] }] });
+    if (r.canceled || !r.filePaths[0]) return { canceled: true };
+    const q = scanImage(nativeImage.createFromPath(r.filePaths[0]));
+    if (!q) return { notFound: true };
+    return importText(q);
+  },
+  'import:qrScreen': async () => {
+    const displays = screen.getAllDisplays();
+    const max = displays.reduce((m, d) => ({ width: Math.max(m.width, Math.round(d.size.width * d.scaleFactor)), height: Math.max(m.height, Math.round(d.size.height * d.scaleFactor)) }), { width: 0, height: 0 });
+    if (win) win.setOpacity(0);
+    await new Promise((r) => setTimeout(r, 250));
+    let found = null;
+    try {
+      const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: max });
+      for (const s of sources) { found = scanImage(s.thumbnail); if (found) break; }
+    } catch { /* capture unavailable */ }
+    if (win) win.setOpacity(1);
+    if (!found) return { notFound: true };
+    return importText(found);
+  },
+  'import:file': async () => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Config', extensions: ['json', 'txt', 'conf'] }, { name: 'All', extensions: ['*'] }] });
+    if (r.canceled || !r.filePaths[0]) return { canceled: true };
+    const st = fs.statSync(r.filePaths[0]);
+    if (st.size > 5 * 1024 * 1024) return { added: 0, errors: [{ line: '', error: 'file too large' }] };
+    return importText(fs.readFileSync(r.filePaths[0], 'utf8'));
+  },
+  'profiles:select': async (id) => {
+    if (!findProfile(id)) return { ok: false };
+    store.data.selectedId = id; store.save(); pushData();
+    const st = engine.getStatus();
+    if (['connected', 'connecting'].includes(st.state) && st.profileId !== id) return doConnect(id);
+    return { ok: true };
+  },
+  'profiles:delete': async (ids) => {
+    const set = new Set(ids || []);
+    const st = engine.getStatus();
+    if (st.profileId && set.has(st.profileId) && st.state !== 'disconnected') await engine.disconnect();
+    store.data.profiles = store.data.profiles.filter((p) => !set.has(p.id));
+    if (set.has(store.data.selectedId)) store.data.selectedId = store.data.profiles[0] ? store.data.profiles[0].id : null;
+    store.save(); pushData(); return { ok: true };
+  },
+  'profiles:favorite': async (id, fav) => { const p = findProfile(id); if (p) { p.favorite = !!fav; store.save(); pushData(); } return { ok: true }; },
+  'profiles:raw': async (id) => { const p = findProfile(id); return p ? { name: p.name, raw: p.protocol === 'custom' ? JSON.stringify(JSON.parse(p.raw), null, 2) : p.raw, custom: p.protocol === 'custom' } : null; },
+  'profiles:edit': async (id, { name, raw }) => {
+    const p = findProfile(id); if (!p) return { ok: false };
+    const idx = store.data.profiles.indexOf(p);
+    let np = p;
+    if (raw && raw.trim() !== (p.raw || '').trim()) {
+      try {
+        if (raw.trim().startsWith('{') || raw.trim().startsWith('[')) { np = parser.parseCustomJson(raw.trim()); np.raw = raw.trim(); } else np = parser.parseLink(raw.trim());
+      } catch (e) { return { ok: false, error: e.message }; }
+      np.id = p.id; np.subId = p.subId; np.favorite = p.favorite; np.country = null;
+    }
+    const nm = String(name || '').trim();
+    if (nm && nm !== np.name) { np.name = nm.slice(0, 120); np.raw = parser.renameRaw(np, np.name); if (np === p) np.country = geo.fromName(np.name) || p.country; }
+    store.data.profiles[idx] = np; store.save(); pushData(); fillCountries([np]);
+    const st = engine.getStatus(); if (st.state === 'connected' && st.profileId === id) await doConnect(id);
+    return { ok: true };
+  },
+  'profiles:export': async (ids) => {
+    const set = new Set(ids || []);
+    const text = store.data.profiles.filter((p) => set.has(p.id)).map((p) => p.raw).filter(Boolean).join('\n');
+    clipboard.writeText(text); return { ok: true, count: set.size };
+  },
+  'profiles:qr': async (id) => {
+    const p = findProfile(id); if (!p || !p.raw) return null;
+    if (p.raw.length > 2200) return { tooLong: true };
+    const QR = require('qrcode');
+    return { dataUrl: await QR.toDataURL(p.raw, { margin: 2, width: 560, errorCorrectionLevel: 'M' }), name: p.name };
+  },
+  'subs:add': async ({ url, name }) => {
+    url = String(url || '').trim();
+    if (!parser.isSubscriptionUrl(url)) return { ok: false, code: 'BAD_URL' };
+    if (store.data.subs.find((s) => s.url === url)) return { ok: false, code: 'DUP' };
+    const sub = { id: parser.newId(), url, name: String(name || '').trim().slice(0, 60), autoName: !name, createdAt: Date.now(), updatedAt: 0, count: 0, info: null };
+    try {
+      await updateSub(sub);
+      if (!sub.name) { try { sub.name = new URL(url).hostname; } catch { sub.name = 'Subscription'; } }
+      store.data.subs.push(sub); store.save(); pushData();
+      return { ok: true, count: sub.count, id: sub.id };
+    } catch (e) {
+      store.data.profiles = store.data.profiles.filter((p) => p.subId !== sub.id);
+      return { ok: false, code: e.code || 'FETCH', detail: e.message };
+    }
+  },
+  'subs:update': async (id) => {
+    const list = id ? store.data.subs.filter((s) => s.id === id) : store.data.subs;
+    const results = [];
+    for (const sub of list) {
+      try { const r = await updateSub(sub); results.push({ id: sub.id, ok: true, count: r.count }); } catch (e) { sub.error = e.code || e.message; results.push({ id: sub.id, ok: false, detail: e.message }); }
+    }
+    store.save(); pushData();
+    return { results };
+  },
+  'subs:edit': async (id, { name, url }) => {
+    const s = store.data.subs.find((x) => x.id === id); if (!s) return { ok: false };
+    if (name !== undefined) { s.name = String(name).trim().slice(0, 60) || s.name; s.autoName = false; }
+    if (url !== undefined && parser.isSubscriptionUrl(url)) s.url = String(url).trim();
+    store.save(); pushData(); return { ok: true };
+  },
+  'subs:delete': async (id) => {
+    const st = engine.getStatus(); const cur = findProfile(st.profileId);
+    if (cur && cur.subId === id && st.state !== 'disconnected') await engine.disconnect();
+    store.data.subs = store.data.subs.filter((s) => s.id !== id);
+    store.data.profiles = store.data.profiles.filter((p) => p.subId !== id);
+    if (!findProfile(store.data.selectedId)) store.data.selectedId = store.data.profiles[0] ? store.data.profiles[0].id : null;
+    store.save(); pushData(); return { ok: true };
+  },
+  'conn:connect': async (id) => doConnect(id),
+  'conn:disconnect': async () => { await engine.disconnect(); return { ok: true }; },
+  'conn:releaseKs': async () => { await engine.releaseKillSwitch(); return { ok: true }; },
+  'ping:run': async (ids) => {
+    if (pingAbort) pingAbort.aborted = true;
+    const signal = { aborted: false }; pingAbort = signal;
+    const set = ids && ids.length ? new Set(ids) : null;
+    const list = store.data.profiles.filter((p) => !set || set.has(p.id));
+    push('pingState', { running: true, ids: list.map((p) => p.id) });
+    try {
+      await testProfiles({ coresDir, runDir }, list, store.settings, (pid, ms) => {
+        if (signal.aborted) return;
+        const p = findProfile(pid); if (p) p.ping = ms;
+        push('ping', { id: pid, ms });
+      }, signal);
+    } catch (e) { engine.log('app', 'ping error: ' + e.message); }
+    if (!signal.aborted) { pingAbort = null; store.save(); push('pingState', { running: false }); }
+    return { ok: true };
+  },
+  'ping:stop': async () => { if (pingAbort) pingAbort.aborted = true; pingAbort = null; push('pingState', { running: false }); return { ok: true }; },
+  'apps:pick': async () => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: isWin ? [{ name: 'Programs', extensions: ['exe'] }] : [] });
+    if (r.canceled) return [];
+    return r.filePaths.map((f) => ({ name: path.basename(f), path: f }));
+  },
+  'logs:get': async () => engine.logs.slice(-600),
+  'logs:clear': async () => { engine.logs.length = 0; return true; },
+  'admin:relaunch': async () => {
+    if (!packaged) return { ok: false, error: 'dev' };
+    app.releaseSingleInstanceLock();
+    const r = await relaunchAsAdmin(process.execPath, ['--elevated']);
+    if (r.ok) { quitting = true; await engine.disconnect({ keepKs: true }).catch(() => {}); app.exit(0); return { ok: true }; }
+    app.requestSingleInstanceLock();
+    return r;
+  },
+  'open:external': async (url) => { if (/^https?:\/\//i.test(String(url))) shell.openExternal(String(url)); return true; },
+  'open:dataDir': async () => { shell.openPath(dataDir); return true; },
+  'win:minimize': async () => { if (win) win.minimize(); return true; },
+  'win:close': async () => { closeOrHide(); return true; },
+  'app:quit': async () => { quitApp(); return true; },
+  'data:reset': async () => {
+    await engine.disconnect();
+    store.data.profiles = []; store.data.subs = []; store.data.selectedId = null; store.save(); pushData(); return { ok: true };
+  },
+};
+
+ipcMain.handle('app', async (_e, channel, ...args) => {
+  const h = handlers[channel];
+  if (!h) throw new Error('unknown channel ' + channel);
+  return h(...args);
+});
+
+// ---- window / tray
+function bgColor() { const t = store.settings.theme; const dark = t === 'dark' || (t === 'system' && nativeTheme.shouldUseDarkColors); return dark ? '#0b1020' : '#eef1fb'; }
+function iconPath(name) { return path.join(__dirname, '..', 'renderer', 'img', name); }
+
+function createWindow() {
+  const wa = screen.getPrimaryDisplay().workAreaSize;
+  const height = Math.min(880, wa.height - 24);
+  const b = store.getState('bounds');
+  win = new BrowserWindow({
+    width: 420, height, minWidth: 380, minHeight: Math.min(640, height), maxWidth: 560,
+    x: b && Number.isFinite(b.x) ? b.x : undefined, y: b && Number.isFinite(b.y) ? b.y : undefined,
+    frame: false, show: false, backgroundColor: bgColor(), resizable: true, maximizable: false, fullscreenable: false,
+    title: 'Simorgh', icon: iconPath('icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, backgroundThrottling: true },
+  });
+  if (b && b.height) { try { win.setSize(Math.min(560, Math.max(380, b.width || 420)), Math.min(b.height, wa.height)); } catch { /* ignore */ } }
+  win.setMenuBarVisibility(false);
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.once('ready-to-show', () => { if (!flag('hidden') && !flag('screenshots')) win.show(); });
+  win.on('close', (e) => {
+    try { store.setState('bounds', win.getBounds()); } catch { /* ignore */ }
+    if (!quitting && store.settings.minimizeToTray && tray) { e.preventDefault(); win.hide(); }
+  });
+  win.on('closed', () => { win = null; if (!quitting) quitApp(); });
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+}
+function showWindow() { if (!win) createWindow(); else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } }
+function closeOrHide() { if (store.settings.minimizeToTray && tray && win) win.hide(); else quitApp(); }
+
+function updateTray() {
+  if (!tray) return;
+  const st = engine.getStatus();
+  const on = st.state === 'connected';
+  try { tray.setImage(nativeImage.createFromPath(iconPath(on ? 'tray-on.png' : 'tray-off.png'))); } catch { /* ignore */ }
+  const p = findProfile(st.profileId || store.data.selectedId);
+  tray.setToolTip(`Simorgh — ${on ? tr('on') : tr('off')}${on && p ? ' · ' + p.name.slice(0, 40) : ''}`);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: tr('show'), click: showWindow },
+    { type: 'separator' },
+    on || st.state === 'connecting' ? { label: tr('disconnect'), click: () => engine.disconnect() } : { label: tr('connect'), click: () => doConnect(), enabled: store.data.profiles.length > 0 },
+    { type: 'separator' },
+    { label: tr('quit'), click: quitApp },
+  ]));
+}
+function createTray() {
+  try {
+    tray = new Tray(nativeImage.createFromPath(iconPath('tray-off.png')));
+    tray.on('click', showWindow); tray.on('double-click', showWindow);
+    updateTray();
+  } catch (e) { tray = null; }
+}
+
+async function quitApp() {
+  if (quitting) return;
+  quitting = true;
+  try { await Promise.race([engine.disconnect(), new Promise((r) => setTimeout(r, 6000))]); } catch { /* ignore */ }
+  store.saveNow();
+  app.exit(0);
+}
+
+engine.on('status', (st) => { push('status', st); updateTray(); });
+engine.on('stats', (x) => push('stats', x));
+engine.on('log', (l) => push('log', l));
+
+// ---- periodic subscription refresh
+function scheduleSubs() {
+  setInterval(async () => {
+    const hours = Number(store.settings.subAutoUpdateHours) || 0;
+    if (!hours) return;
+    let changed = false;
+    for (const sub of store.data.subs) {
+      if (Date.now() - (sub.updatedAt || 0) < hours * 3600 * 1000) continue;
+      try { await updateSub(sub); changed = true; } catch { sub.updatedAt = Date.now() - (hours - 1) * 3600 * 1000; }
+    }
+    if (changed) pushData();
+  }, 10 * 60 * 1000);
+}
+
+if (!app.requestSingleInstanceLock() && !flag('elevated')) {
+  app.quit();
+} else {
+  app.on('second-instance', () => showWindow());
+  app.on('window-all-closed', () => { /* stay in tray */ });
+  app.on('before-quit', (e) => { if (!quitting) { e.preventDefault(); quitApp(); } });
+  app.whenReady().then(async () => {
+    if (flag('elevated')) { for (let i = 0; i < 20 && !app.requestSingleInstanceLock(); i++) await new Promise((r) => setTimeout(r, 250)); }
+    admin = await isAdmin();
+    await engine.cleanupStale();
+    createWindow();
+    createTray();
+    engine.versions().then((v) => { versions = v; pushData(); });
+    fillCountries(store.data.profiles);
+    scheduleSubs();
+    if (flag('screenshots')) { require('./screenshots').run({ win, engine, store, dir: String(flag('screenshots')), pushData, app }); return; }
+    if (store.settings.autoConnect && store.data.profiles.length) setTimeout(() => doConnect(), 800);
+  });
+}

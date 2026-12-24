@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simorgh</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app" id="app">
+  <div class="titlebar">
+    <div class="tb-title" id="tbTitle"></div>
+    <div class="tb-btns">
+      <button class="tb-btn" data-act="win-min" id="tbMin"></button>
+      <button class="tb-btn close" data-act="win-close" id="tbClose"></button>
+    </div>
+  </div>
+  <div class="views" id="views">
+    <section class="view home" id="v-home"></section>
+    <section class="view" id="v-locations"></section>
+    <section class="view" id="v-subs"></section>
+    <section class="view" id="v-settings"></section>
+  </div>
+  <nav class="nav" id="nav"></nav>
+  <div class="toasts" id="toasts"></div>
+</div>
+<script src="assets/icons.js"></script>
+<script src="assets/countries.js"></script>
+<script src="assets/land.js"></script>
+<script src="i18n.js"></script>
+<script src="map.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

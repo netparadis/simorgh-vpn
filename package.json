@@ -1,0 +1,36 @@
+{
+  "name": "simorgh",
+  "version": "1.0.0",
+  "description": "Portable Windows client for Xray-core and sing-box",
+  "main": "src/main/main.js",
+  "scripts": {
+    "assets": "node scripts/prepare-assets.js",
+    "start": "electron .",
+    "test": "node test/unit.js && node test/e2e.js",
+    "test:unit": "node test/unit.js",
+    "test:e2e": "node test/e2e.js",
+    "cores": "node scripts/fetch-cores.js",
+    "pack": "node scripts/pack.js"
+  },
+  "author": "netparadis",
+  "license": "MIT",
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "d3-geo": "^3.1.2",
+    "electron": "^45.8.2",
+    "flag-icons": "^7.9.0",
+    "lucide-static": "^1.96.0",
+    "topojson-client": "^3.1.0",
+    "vazirmatn": "^33.0.3",
+    "world-atlas": "^2.0.2",
+    "world-countries": "^5.1.0",
+    "@ip-location-db/geo-whois-asn-country-mmdb": "^2.3.2026061719"
+  },
+  "dependencies": {
+    "jsqr": "^1.4.0",
+    "mmdb-lib": "^3.0.5",
+    "qrcode": "^1.5.4"
+  },
+  "productName": "Simorgh",
+  "private": true
+}

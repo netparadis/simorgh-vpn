@@ -1,0 +1,305 @@
+'use strict';
+// Connection engine: picks a core, writes its config, runs/monitors the processes,
+// applies system proxy / TUN / kill switch and reports traffic statistics.
+const { EventEmitter } = require('events');
+const fs = require('fs');
+const path = require('path');
+const cp = require('child_process');
+const genX = require('./gen-xray');
+const genS = require('./gen-singbox');
+const nu = require('./netutil');
+const sysproxy = require('./sysproxy');
+const killswitch = require('./killswitch');
+const { isAdmin, run, isWin } = require('./winutil');
+
+const TUN_NAME = 'simorgh-tun';
+
+function resolveCore(p, s) {
+  const x = genX.supports(p); const sb = genS.supports(p);
+  if (!x && !sb) {
+    const e = new Error('unsupported'); e.code = 'UNSUPPORTED'; throw e;
+  }
+  const pref = s.core || 'auto';
+  if (pref === 'xray' && x) return { core: 'xray', fallback: false };
+  if (pref === 'singbox' && sb) return { core: 'singbox', fallback: false };
+  let core;
+  if (p.protocol === 'custom') core = p.customCore;
+  else if (p.protocol === 'wireguard' && sb) core = 'singbox';
+  else if (x && !genX.needsRelay(p)) core = 'xray';
+  else if (sb) core = 'singbox';
+  else core = 'xray';
+  return { core, fallback: pref !== 'auto' };
+}
+
+class Engine extends EventEmitter {
+  /**
+   * @param ctx { coresDir, runDir, appExeName }
+   * @param getSettings () => settings
+   * @param persist { get(key), set(key, value) } tiny state store for crash recovery
+   */
+  constructor(ctx, getSettings, persist) {
+    super();
+    this.ctx = ctx;
+    this.getSettings = getSettings;
+    this.persist = persist || { get: () => undefined, set: () => {} };
+    this.procs = [];
+    this.logs = [];
+    this.status = { state: 'disconnected', profileId: null, core: null, mode: null, since: 0, error: null, port: 0, killSwitch: !!this.persist.get('ksActive'), ipInfo: null, delay: 0 };
+    this.statsTimer = null;
+    this.last = null;
+    this.userStop = false;
+    this.retries = 0;
+    this.opId = 0;
+  }
+
+  exe(name) { return path.join(this.ctx.coresDir, name + (isWin ? '.exe' : '')); }
+  coreNames() { return ['xray', 'sing-box'].map((n) => n + (isWin ? '.exe' : '')); }
+  hasCore(name) { return fs.existsSync(this.exe(name === 'singbox' ? 'sing-box' : name)); }
+
+  log(src, line) {
+    const text = String(line).replace(/\x1b\[[0-9;]*m/g, '').trimEnd();
+    if (!text) return;
+    const item = { t: Date.now(), src, text };
+    this.logs.push(item);
+    if (this.logs.length > 1500) this.logs.splice(0, 300);
+    this.emit('log', item);
+  }
+
+  setStatus(patch) {
+    Object.assign(this.status, patch);
+    this.emit('status', this.getStatus());
+  }
+  getStatus() { return Object.assign({}, this.status); }
+
+  spawnCore(kind, cfg) {
+    const name = kind === 'xray' ? 'xray' : 'sing-box';
+    const file = path.join(this.ctx.runDir, (kind === 'xray' ? 'xray' : 'singbox') + '-' + (cfg.__role || 'main') + '.json');
+    const role = cfg.__role || 'main'; delete cfg.__role;
+    fs.mkdirSync(this.ctx.runDir, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(cfg, null, 2));
+    const args = kind === 'xray' ? ['run', '-c', file] : ['run', '-c', file, '-D', this.ctx.runDir, '--disable-color'];
+    const env = Object.assign({}, process.env, { XRAY_LOCATION_ASSET: this.ctx.coresDir, ENABLE_DEPRECATED_LEGACY_DNS_SERVERS: 'true' });
+    for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) delete env[k];
+    const child = cp.spawn(this.exe(name), args, { cwd: this.ctx.coresDir, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const rec = { kind, role, child, exited: false, started: false, tail: [] };
+    const onData = (buf) => {
+      for (const line of String(buf).split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        rec.tail.push(line); if (rec.tail.length > 30) rec.tail.shift();
+        if (/sing-box started|Xray .* started/.test(line)) rec.started = true;
+        this.log(name, line);
+      }
+    };
+    child.stdout.on('data', onData); child.stderr.on('data', onData);
+    child.on('error', (e) => { rec.exited = true; rec.tail.push(String(e.message)); this.log(name, 'spawn error: ' + e.message); });
+    child.on('exit', (code) => { rec.exited = true; rec.code = code; this.log('app', `${name} exited (code ${code})`); this.onProcExit(rec); });
+    this.procs.push(rec);
+    this.savePids();
+    return rec;
+  }
+
+  savePids() { this.persist.set('pids', this.procs.filter((p) => !p.exited && p.child.pid).map((p) => ({ pid: p.child.pid, name: p.kind === 'xray' ? 'xray' : 'sing-box' }))); }
+
+  async killProcs() {
+    const list = this.procs; this.procs = [];
+    await Promise.all(list.map((rec) => new Promise((resolve) => {
+      if (rec.exited) { resolve(); return; }
+      rec.expected = true;
+      const t = setTimeout(() => { try { rec.child.kill('SIGKILL'); } catch { /* gone */ } resolve(); }, 3000);
+      rec.child.once('exit', () => { clearTimeout(t); resolve(); });
+      try { rec.child.kill(); } catch { clearTimeout(t); resolve(); }
+    })));
+    this.persist.set('pids', []);
+  }
+
+  // Kill core processes left behind by a crashed previous session.
+  async cleanupStale() {
+    const pids = this.persist.get('pids') || [];
+    for (const p of pids) {
+      if (!p || !p.pid) continue;
+      if (isWin) await run('taskkill', ['/F', '/PID', String(p.pid), '/FI', `IMAGENAME eq ${p.name}.exe`], { timeout: 8000 });
+      else { try { const cmd = fs.readFileSync(`/proc/${p.pid}/cmdline`, 'utf8'); if (cmd.includes(this.ctx.coresDir)) process.kill(p.pid); } catch { /* not running */ } }
+    }
+    this.persist.set('pids', []);
+    const sp = this.persist.get('sysProxyPrev');
+    if (sp !== undefined && sp !== null) { await sysproxy.restore(sp); this.persist.set('sysProxyPrev', null); }
+  }
+
+  onProcExit(rec) {
+    this.savePids();
+    if (rec.expected) return;
+    if (!['connected'].includes(this.status.state)) return;
+    // a core died while connected
+    const tail = rec.tail.slice(-4).join('\n');
+    this.log('app', 'core stopped unexpectedly');
+    const s = this.getSettings();
+    const profile = this.last && this.last.profile;
+    this.teardown(false).then(() => {
+      this.setStatus({ state: 'disconnected', error: { code: 'CORE_EXIT', detail: tail }, since: 0, ipInfo: null, delay: 0 });
+      if (s.autoReconnect !== false && profile && !this.userStop && this.retries < 3) {
+        this.retries++;
+        setTimeout(() => { if (this.status.state === 'disconnected' && !this.userStop) this.connect(profile, { retry: true }).catch(() => {}); }, 1500 * this.retries);
+      }
+    });
+  }
+
+  async pickPort(pref) {
+    const listen = this.getSettings().allowLan ? '0.0.0.0' : '127.0.0.1';
+    if (pref && await nu.isPortFree(pref, listen) && !(await nu.canConnect(pref))) return pref;
+    return nu.getFreePort();
+  }
+
+  /** Requirements check, so the UI can ask for elevation before trying. */
+  async needsAdmin(s) {
+    s = s || this.getSettings();
+    if (!isWin) return s.mode === 'tun' && !(await isAdmin());
+    if (s.mode !== 'tun' && !s.killSwitch) return false;
+    return !(await isAdmin());
+  }
+
+  async connect(profile, opts = {}) {
+    const my = ++this.opId;
+    if (this.status.state !== 'disconnected') await this.disconnect({ keepKs: true, internal: true });
+    if (my !== this.opId) return this.getStatus();
+    const s = this.getSettings();
+    this.userStop = false;
+    if (!opts.retry) this.retries = 0;
+    this.last = { profile };
+    let pick;
+    try { pick = resolveCore(profile, s); } catch (e) { this.setStatus({ state: 'disconnected', error: { code: 'UNSUPPORTED' } }); throw e; }
+    const tun = s.mode === 'tun';
+    this.setStatus({ state: 'connecting', profileId: profile.id, core: pick.core, mode: s.mode, error: null, fallback: pick.fallback, ipInfo: null, delay: 0, since: 0 });
+    try {
+      if (!this.hasCore(pick.core) || (tun && !this.hasCore('singbox'))) { const e = new Error('core binary missing'); e.code = 'CORE_MISSING'; throw e; }
+      if (await this.needsAdmin(s)) { const e = new Error('administrator rights required'); e.code = 'NEED_ADMIN'; throw e; }
+      const mixedPort = await this.pickPort(s.mixedPort || 10808);
+      const [apiPort, relayPort, clash2] = await nu.getFreePorts(3);
+      const directProcesses = [...this.coreNames(), this.ctx.appExeName].filter(Boolean);
+      const serverDomains = [profile.address];
+      const common = { ruleSetDir: path.join(this.ctx.coresDir, 'rule-sets'), directProcesses, serverDomains, tunName: TUN_NAME };
+      let mainRec; let tunRec = null;
+      if (pick.core === 'xray') {
+        const cfg = genX.buildXray(profile, s, { mixedPort, metricsPort: apiPort, relayPort });
+        mainRec = this.spawnCore('xray', cfg);
+        if (tun) {
+          const c2 = genS.buildSingbox(null, s, Object.assign({ tun: true, chainSocksPort: mixedPort, clashPort: clash2 }, common));
+          c2.__role = 'tun';
+          tunRec = this.spawnCore('singbox', c2);
+        }
+        this.statsSrc = { type: 'xray', port: apiPort };
+      } else {
+        const cfg = genS.buildSingbox(profile, s, Object.assign({ mixedPort, clashPort: apiPort, tun }, common));
+        mainRec = this.spawnCore('singbox', cfg);
+        if (tun) tunRec = mainRec;
+        this.statsSrc = { type: 'singbox', port: apiPort };
+      }
+      const dead = () => mainRec.exited || (tunRec && tunRec.exited) || my !== this.opId;
+      const up = await nu.waitForPort(mixedPort, { timeout: 15000, isDead: dead });
+      if (my !== this.opId) return this.getStatus();
+      if (!up) { const rec = mainRec.exited ? mainRec : (tunRec && tunRec.exited ? tunRec : mainRec); const e = new Error('core failed to start'); e.code = 'START_FAILED'; e.detail = rec.tail.slice(-5).join('\n'); throw e; }
+      if (tunRec) {
+        const end = Date.now() + 25000;
+        while (!tunRec.started && !tunRec.exited && Date.now() < end) await nu.sleep(150);
+        if (!tunRec.started) { const e = new Error('TUN failed to start'); e.code = 'TUN_FAILED'; e.detail = tunRec.tail.slice(-5).join('\n'); throw e; }
+      }
+      if (my !== this.opId) return this.getStatus();
+      if (s.mode === 'proxy') {
+        const r = await sysproxy.set(mixedPort);
+        if (r.prev) this.persist.set('sysProxyPrev', r.prev);
+        this.sysProxySet = true;
+      }
+      if (s.killSwitch && isWin) {
+        if (tun) await killswitch.waitForAdapter(TUN_NAME, 15000);
+        const r = await killswitch.enable({ programs: [this.exe('xray'), this.exe('sing-box')], tunAlias: tun ? TUN_NAME : null, allowLan: s.ksAllowLan !== false });
+        if (!r.ok) { const e = new Error('kill switch failed'); e.code = 'KS_FAILED'; e.detail = r.error; throw e; }
+        if (!this.persist.get('ksActive')) this.persist.set('ksPrev', r.prev);
+        this.persist.set('ksActive', true);
+      } else if (this.persist.get('ksActive')) {
+        await this.releaseKillSwitch();
+      }
+      this.setStatus({ state: 'connected', since: Date.now(), port: mixedPort, killSwitch: !!this.persist.get('ksActive'), error: null });
+      this.startStats();
+      return this.getStatus();
+    } catch (e) {
+      if (my === this.opId) {
+        await this.teardown(false);
+        this.setStatus({ state: 'disconnected', error: { code: e.code || 'ERROR', detail: e.detail || e.message }, since: 0, killSwitch: !!this.persist.get('ksActive') });
+      }
+      throw e;
+    }
+  }
+
+  async teardown(releaseKs) {
+    this.stopStats();
+    if (this.sysProxySet) {
+      await sysproxy.restore(this.persist.get('sysProxyPrev'));
+      this.persist.set('sysProxyPrev', null);
+      this.sysProxySet = false;
+    }
+    await this.killProcs();
+    if (releaseKs && this.persist.get('ksActive')) await this.releaseKillSwitch();
+  }
+
+  async releaseKillSwitch() {
+    await killswitch.disable(this.persist.get('ksPrev'));
+    this.persist.set('ksActive', false); this.persist.set('ksPrev', null);
+    this.setStatus({ killSwitch: false });
+  }
+
+  async disconnect(opts = {}) {
+    if (!opts.internal) { this.opId++; this.userStop = true; }
+    if (this.status.state === 'disconnected' && !this.procs.length) {
+      if (!opts.keepKs && this.persist.get('ksActive')) await this.releaseKillSwitch();
+      return this.getStatus();
+    }
+    this.setStatus({ state: 'disconnecting' });
+    await this.teardown(!opts.keepKs);
+    this.setStatus({ state: 'disconnected', since: 0, error: null, ipInfo: null, delay: 0, port: 0, killSwitch: !!this.persist.get('ksActive') });
+    return this.getStatus();
+  }
+
+  // ---- traffic statistics
+  startStats() {
+    this.stopStats();
+    let prev = null;
+    const tick = async () => {
+      if (this.status.state !== 'connected' || !this.statsSrc) return;
+      try {
+        let up; let down;
+        if (this.statsSrc.type === 'xray') {
+          const r = await nu.request(`http://127.0.0.1:${this.statsSrc.port}/debug/vars`, { timeout: 1500 });
+          const j = JSON.parse(r.body.toString('utf8'));
+          const ob = (j.stats && j.stats.outbound) || {};
+          up = 0; down = 0;
+          for (const k of Object.keys(ob)) { if (k === 'proxy' || k === 'direct') { up += ob[k].uplink || 0; down += ob[k].downlink || 0; } }
+        } else {
+          const r = await nu.request(`http://127.0.0.1:${this.statsSrc.port}/connections`, { timeout: 1500 });
+          const j = JSON.parse(r.body.toString('utf8'));
+          up = j.uploadTotal || 0; down = j.downloadTotal || 0;
+        }
+        const now = Date.now();
+        if (prev) {
+          const dt = Math.max(0.2, (now - prev.t) / 1000);
+          this.emit('stats', { up: Math.max(0, (up - prev.up) / dt), down: Math.max(0, (down - prev.down) / dt), totalUp: up, totalDown: down });
+        }
+        prev = { t: now, up, down };
+      } catch { /* core busy; skip this tick */ }
+    };
+    this.statsTimer = setInterval(tick, 1000);
+    tick();
+  }
+  stopStats() { if (this.statsTimer) clearInterval(this.statsTimer); this.statsTimer = null; }
+
+  async versions() {
+    const out = {};
+    for (const [key, name, args] of [['xray', 'xray', ['version']], ['singbox', 'sing-box', ['version']]]) {
+      if (!fs.existsSync(this.exe(name))) { out[key] = null; continue; }
+      const r = await run(this.exe(name), args, { timeout: 8000, cwd: this.ctx.coresDir });
+      const m = /(?:Xray|version)\s+v?(\d+\.\d+\.\d+[\w.-]*)/i.exec(r.out || '');
+      out[key] = m ? m[1] : 'unknown';
+    }
+    return out;
+  }
+}
+
+module.exports = { Engine, resolveCore, TUN_NAME };
