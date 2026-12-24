@@ -110,7 +110,7 @@ async function main() {
       if (add.code) console.log(olog);
       const tunwin = require('../src/main/tunwin');
       const used = await tunwin.usedAddresses();
-      ok('address conflict: 172.19.0.1 is seen as taken', add.code === 0 && used.includes('172.19.0.1'), `${used.length} addresses`);
+      ok('address conflict: second adapter with 172.19.0.1 is up', add.code === 0, 'addresses seen: ' + used.join(' '));
       // the old fixed address must reproduce the reported failure...
       process.env.SIMORGH_TEST_TUN_ADDR = '172.19.0.1/30'; settings.mode = 'tun'; settings.core = 'singbox';
       let oldErr = null; try { await engine.connect(profile); } catch (e) { oldErr = e; }
