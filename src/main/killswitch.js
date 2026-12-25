@@ -99,14 +99,25 @@ async function enable(o) {
     // A block rule beats every allow rule (also Windows' own "Core Networking - DNS"), but it is limited
     // to the DNS client service on the physical adapters: lookups through the tunnel keep working.
     s += `try {
-  $phys = @(Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Name -ne ${psq(o.tunAlias || '')} -and $_.InterfaceDescription -notmatch '${VIRTUAL}' -and $_.Name -notmatch '^simorgh' } | ForEach-Object { $_.Name })
-  if ($phys.Count -gt 0) {
-    $svchost = Join-Path $env:SystemRoot 'System32\\svchost.exe'
-    New-NetFirewallRule -DisplayName '${PREFIX} dns udp' -Direction Outbound -Action Block -Program $svchost -Service Dnscache -Protocol UDP -RemotePort 53 -InterfaceAlias $phys -Profile Any -ErrorAction Stop | Out-Null
-    New-NetFirewallRule -DisplayName '${PREFIX} dns tcp' -Direction Outbound -Action Block -Program $svchost -Service Dnscache -Protocol TCP -RemotePort 53,853 -InterfaceAlias $phys -Profile Any -ErrorAction Stop | Out-Null
-    Clear-DnsClientCache -ErrorAction SilentlyContinue
-    $dns = 1
+  $phys = @(Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Name -ne ${psq(o.tunAlias || '')} -and $_.InterfaceDescription -notmatch '${VIRTUAL}' -and $_.Name -notmatch '^simorgh' })
+  $svchost = Join-Path $env:SystemRoot 'System32\\svchost.exe'
+  $n = 0
+  # 1) by resolver address: every DNS server configured on a physical adapter
+  $servers = @($phys | ForEach-Object { (Get-DnsClientServerAddress -InterfaceIndex $_.ifIndex -ErrorAction SilentlyContinue).ServerAddresses } | Where-Object { $_ -and $_ -notmatch '^(127\\.|::1$|fec0:)' } | Select-Object -Unique)
+  if ($servers.Count -gt 0) {
+    New-NetFirewallRule -DisplayName '${PREFIX} dns udp' -Direction Outbound -Action Block -Program $svchost -Service Dnscache -Protocol UDP -RemotePort 53 -RemoteAddress $servers -Profile Any -ErrorAction Stop | Out-Null
+    New-NetFirewallRule -DisplayName '${PREFIX} dns tcp' -Direction Outbound -Action Block -Program $svchost -Service Dnscache -Protocol TCP -RemotePort 53,853 -RemoteAddress $servers -Profile Any -ErrorAction Stop | Out-Null
+    $n = 2
   }
+  # 2) by adapter, which also covers a resolver the network hands out later (not every adapter type accepts this)
+  foreach ($a in $phys) {
+    try {
+      New-NetFirewallRule -DisplayName ('${PREFIX} dns if ' + $a.ifIndex) -Direction Outbound -Action Block -Program $svchost -Service Dnscache -Protocol UDP -RemotePort 53 -InterfaceAlias $a.Name -Profile Any -ErrorAction Stop | Out-Null
+      $n++
+    } catch { }
+  }
+  Clear-DnsClientCache -ErrorAction SilentlyContinue
+  if ($n -gt 0) { $dns = 1 }
 } catch { Write-Output ('DNSGUARD-ERROR ' + $_.Exception.Message) }
 `;
   }

@@ -227,7 +227,7 @@ async function main() {
       const pol = await killswitch.readPolicy();
       ok('kill switch: outbound policy is Block', pol.length > 0 && pol.every((p) => p.out === 'Block'), JSON.stringify(pol));
       ok('kill switch: allow rules created', (await ruleCount(killswitch.PREFIX + '*')) >= 4);
-      ok('kill switch: DNS guard rules created', (await ruleCount(killswitch.PREFIX + ' dns*')) === 2 && engine.ksInfo.dnsGuard, JSON.stringify(engine.ksInfo) + ' ' + engine.logs.filter((l) => /kill switch/.test(l.text)).map((l) => l.text).join(' | '));
+      ok('kill switch: DNS guard rules created', (await ruleCount(killswitch.PREFIX + ' dns*')) >= 2 && engine.ksInfo.dnsGuard, 'rules ' + (await ruleCount(killswitch.PREFIX + ' dns*')) + ' ' + JSON.stringify(engine.ksInfo) + ' ' + engine.logs.filter((l) => /kill switch/.test(l.text)).map((l) => l.text).join(' | '));
       ok('kill switch: restore tasks registered', (await taskCount()) === 2 && engine.ksInfo.tasks, 'tasks ' + (await taskCount()));
       let r = await online();
       ok('kill switch: traffic flows while connected', r.status === 204, 'status ' + r.status + ' ' + (r.error || ''));
