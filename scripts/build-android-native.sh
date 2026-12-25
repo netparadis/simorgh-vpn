@@ -6,7 +6,7 @@ set -euo pipefail
 ABIS="${1:-arm64-v8a x86_64}"
 XRAY_VERSION="${XRAY_VERSION:-v26.12.22}"
 SINGBOX_VERSION="${SINGBOX_VERSION:-v1.14.11}"
-HEV_VERSION="${HEV_VERSION:-master}"
+HEV_VERSION="${HEV_VERSION:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/android/app/src/main/jniLibs"
 NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
@@ -17,7 +17,7 @@ echo "NDK: $NDK"; go version
 
 git clone -q --depth 1 -b "$XRAY_VERSION" https://github.com/XTLS/Xray-core "$WORK/xray"
 git clone -q --depth 1 -b "$SINGBOX_VERSION" https://github.com/SagerNet/sing-box "$WORK/sing-box"
-git clone -q --recursive --depth 1 -b "$HEV_VERSION" https://github.com/heiher/hev-socks5-tunnel "$WORK/hev"
+git clone -q --recursive --depth 1 ${HEV_VERSION:+-b "$HEV_VERSION"} https://github.com/heiher/hev-socks5-tunnel "$WORK/hev"
 
 for ABI in $ABIS; do
   case "$ABI" in
