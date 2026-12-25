@@ -111,8 +111,11 @@ jobs:
             adb push test-scripts/simorgh-fetch.sh /data/local/tmp/simorgh-fetch.sh
             adb shell sh /data/local/tmp/simorgh-fetch.sh
             adb logcat -c
-            gradle --no-daemon :app:connectedDebugAndroidTest -Pabi=x86_64 || (adb logcat -d -t 400 '*:W' | tail -n 150; adb pull /sdcard/Android/data/com.simorgh.vpn/files/shots ../android-shots; exit 1)
-            adb pull /sdcard/Android/data/com.simorgh.vpn/files/shots ../android-shots || true
+            gradle --no-daemon :app:connectedDebugAndroidTest -Pabi=x86_64; echo $? > ../android-test-exit
+            adb logcat -d -s SIMORGH:E | tail -n 200
+            mkdir -p ../android-shots && adb exec-out run-as com.simorgh.vpn tar -cf - -C /data/data/com.simorgh.vpn/files shots > ../android-shots.tar && tar -xf ../android-shots.tar -C ../android-shots --strip-components=1 || true
+            ls -la ../android-shots || true
+            exit $(cat ../android-test-exit)
       - uses: actions/upload-artifact@v4
         if: always()
         with:

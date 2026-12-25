@@ -58,7 +58,7 @@ class VpnEndToEndTest {
     private fun screenshot(name: String) {
         try {
             val bmp = inst.uiAutomation.takeScreenshot() ?: return
-            val dir = File(ctx.getExternalFilesDir(null), "shots").apply { mkdirs() }
+            val dir = File(ctx.filesDir, "shots").apply { mkdirs() }
             FileOutputStream(File(dir, "$name.png")).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         } catch (_: Throwable) {
         }
@@ -70,8 +70,23 @@ class VpnEndToEndTest {
         Cores.stop("server")
     }
 
+    private fun dumpLogs(why: String) {
+        android.util.Log.e("SIMORGH", "==== $why")
+        for (src in listOf("core", "server", "app")) for (line in Logs.tail(src, 60).split("\n")) android.util.Log.e("SIMORGH", "[$src] $line")
+    }
+
     @Test
     fun connectsAndRoutesTrafficThroughBothCores() {
+        try {
+            runScenario()
+        } catch (e: Throwable) {
+            dumpLogs(e.message ?: e.toString())
+            screenshot("99-failure")
+            throw e
+        }
+    }
+
+    private fun runScenario() {
         shell("appops set ${ctx.packageName} ACTIVATE_VPN allow")
         Cores.prepareAssets(ctx)
         Cores.awaitAssets()
