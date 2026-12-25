@@ -38,4 +38,5 @@ jobs:
         working-directory: android
         run: |
           gradle --no-daemon -q :app:lintDebug -Pabi=x86_64 > /dev/null 2>&1 || true
-          tail -c 7000 app/build/reports/lint-results-debug.txt 2>/dev/null || true
+          grep -A7 "Error:" app/build/reports/lint-results-debug.txt 2>/dev/null | head -60 || true
+          grep "Warning:" app/build/reports/lint-results-debug.txt 2>/dev/null | grep -v UnusedResources | head -40 || true
