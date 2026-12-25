@@ -120,7 +120,7 @@ class SimorghVpnService : VpnService() {
             emit(JSONObject().put("state", "starting").put("stage", "tun"))
 
             val mtu = cfg.optInt("mtu", 8500)
-            val b = Builder().setSession(cfg.optString("profileName", "Simorgh")).setMtu(mtu)
+            val b = Builder().setSession(cfg.optString("profileName", "Paradis")).setMtu(mtu)
                 .addAddress("172.19.0.1", 30).addRoute("0.0.0.0", 0).addDnsServer("1.1.1.1")
             // IPv6 is always captured so it cannot leak past the tunnel
             try {
@@ -262,7 +262,7 @@ class SimorghVpnService : VpnService() {
         val stop = PendingIntent.getService(this, 1, Intent(this, SimorghVpnService::class.java).setAction(ACTION_STOP), piFlags)
         @Suppress("DEPRECATION")
         val nb = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
-        nb.setSmallIcon(R.drawable.ic_notif).setContentTitle((if (label("x") == "قطع اتصال") "سیمرغ · " else "Simorgh · ") + title).setContentText(text).setOngoing(true).setContentIntent(open)
+        nb.setSmallIcon(R.drawable.ic_notif).setContentTitle((if (label("x") == "قطع اتصال") "پارادیس · " else "Paradis · ") + title).setContentText(text).setOngoing(true).setContentIntent(open)
             .addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, label("disconnect"), stop).build())
         val n = nb.build()
         try {

@@ -128,7 +128,7 @@ fun UsageScreen() {
         }
     }
     if (menu) Sheet("", { menu = false }) {
-        SheetAction(R.drawable.ic_l_file_down, tr("export_csv"), sub = tr("export_csv_sub")) { menu = false; Ui.share?.invoke("simorgh-usage.csv", App.usage.csv()) }
+        SheetAction(R.drawable.ic_l_file_down, tr("export_csv"), sub = tr("export_csv_sub")) { menu = false; Ui.share?.invoke("paradis-usage.csv", App.usage.csv()) }
         SheetAction(R.drawable.ic_l_trash_2, tr("reset_usage"), danger = true) { menu = false; confirm = true }
     }
     if (confirm) Confirm(tr("reset_usage"), tr("reset_usage_text"), tr("delete"), onDismiss = { confirm = false }) { App.resetUsage() }

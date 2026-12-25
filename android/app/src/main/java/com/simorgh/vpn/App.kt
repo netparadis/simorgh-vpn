@@ -261,7 +261,7 @@ object App {
     fun copy(text: String) {
         try {
             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("Simorgh", text))
+            cm.setPrimaryClip(ClipData.newPlainText("Paradis", text))
         } catch (_: Throwable) {
         }
     }
@@ -372,7 +372,7 @@ object App {
     }
 
     private fun fetchSub(url: String, proxyPort: Int): Fetched {
-        val headers = mapOf("User-Agent" to "v2rayNG/1.10.0 Simorgh/${appVersion}", "Accept" to "*/*")
+        val headers = mapOf("User-Agent" to "v2rayNG/1.10.0 Paradis/${appVersion}", "Accept" to "*/*")
         var last: Throwable? = null
         for (port in (if (proxyPort > 0) listOf(proxyPort, 0) else listOf(0))) {
             try {
@@ -662,7 +662,8 @@ object App {
                     upH = (upH + (dUp / dt).toFloat()).takeLast(40).toFloatArray()
                     downH = (downH + (dDown / dt).toFloat()).takeLast(40).toFloatArray()
                     speed = Speed(dUp / dt, dDown / dt, t[0], t[1], upH, downH)
-                    if (++ticks % 5 == 0) usageVersion++
+                    ticks++
+                    usageVersion++
                 }
                 lastUp = t[0]; lastDown = t[1]; lastT = now
                 delay(1000)

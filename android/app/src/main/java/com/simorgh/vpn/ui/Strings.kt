@@ -6,7 +6,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 /** All user-visible text: key -> (Persian, English). */
 object Strings {
     private val T: Map<String, Pair<String, String>> = mapOf(
-        "app_name" to ("سیمرغ" to "Simorgh"),
+        "app_name" to ("پارادیس" to "Paradis"),
         "nav_home" to ("خانه" to "Home"),
         "nav_locations" to ("لوکیشن‌ها" to "Locations"),
         "nav_subs" to ("اشتراک‌ها" to "Subscriptions"),
@@ -171,7 +171,7 @@ object Strings {
         "search_apps" to ("جستجوی برنامه" to "Search apps"),
         "show_system" to ("اجزای سیستمی" to "System components"),
         "killswitch" to ("کیل‌سوییچ و VPN همیشه‌روشن" to "Kill switch & Always-on VPN"),
-        "killswitch_sub" to ("در تنظیمات اندروید، برای سیمرغ «VPN همیشه روشن» و «مسدودسازی اتصال بدون VPN» را فعال کنید" to "In Android settings, turn on \"Always-on VPN\" and \"Block connections without VPN\" for Simorgh"),
+        "killswitch_sub" to ("در تنظیمات اندروید، برای پارادیس «VPN همیشه روشن» و «مسدودسازی اتصال بدون VPN» را فعال کنید" to "In Android settings, turn on \"Always-on VPN\" and \"Block connections without VPN\" for Paradis"),
         "auto_connect" to ("اتصال خودکار" to "Auto-connect"),
         "auto_connect_sub" to ("با باز شدن برنامه وصل شود" to "Connect when the app opens"),
         "group_traffic" to ("مسیریابی و شبکه" to "Routing & network"),
@@ -249,7 +249,7 @@ object Strings {
         "about_tagline" to ("کلاینت Xray و sing-box" to "A client for Xray and sing-box"),
         "version" to ("نسخهٔ برنامه" to "App version"),
         "source_code" to ("کد منبع" to "Source code"),
-        "about_note" to ("سیمرغ فقط یک کلاینت است و سروری ارائه نمی‌کند." to "Simorgh is only a client; it does not provide any server.")
+        "about_note" to ("پارادیس فقط یک کلاینت است و سروری ارائه نمی‌کند." to "Paradis is only a client; it does not provide any server.")
     )
 
     fun get(key: String, lang: String): String {

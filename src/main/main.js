@@ -17,11 +17,11 @@ function pickDataDir() {
   for (const d of candidates) {
     try { fs.mkdirSync(d, { recursive: true }); fs.accessSync(d, fs.constants.W_OK); const t = path.join(d, '.w'); fs.writeFileSync(t, ''); fs.unlinkSync(t); return d; } catch { /* next */ }
   }
-  return path.join(app.getPath('appData'), 'Simorgh');
+  return path.join(app.getPath('appData'), 'Paradis');
 }
 const dataDir = pickDataDir();
 app.setPath('userData', path.join(dataDir, 'browser'));
-app.setName('Simorgh');
+app.setName('Paradis');
 if (isWin) app.setAppUserModelId('com.simorgh.client');
 if (process.platform === 'linux') app.commandLine.appendSwitch('no-sandbox');
 
@@ -49,8 +49,8 @@ const usage = new Usage(dataDir);
 
 let booted = false; let win = null; let tray = null; let quitting = false; let pingAbort = null; let admin = false; let versions = {};
 const T = {
-  fa: { show: 'نمایش سیمرغ', connect: 'اتصال', disconnect: 'قطع اتصال', quit: 'خروج', on: 'متصل', off: 'قطع' },
-  en: { show: 'Show Simorgh', connect: 'Connect', disconnect: 'Disconnect', quit: 'Quit', on: 'Connected', off: 'Disconnected' },
+  fa: { show: 'نمایش پارادیس', connect: 'اتصال', disconnect: 'قطع اتصال', quit: 'خروج', on: 'متصل', off: 'قطع' },
+  en: { show: 'Show Paradis', connect: 'Connect', disconnect: 'Disconnect', quit: 'Quit', on: 'Connected', off: 'Disconnected' },
 };
 const tr = (k) => (T[store.settings.language] || T.fa)[k];
 
@@ -380,7 +380,7 @@ const handlers = {
   'usage:get': async () => { const names = {}; for (const p of store.data.profiles) names[p.id] = { name: publicProfile(p).name, country: p.country || null }; return { days: usage.data.days, hours: usage.data.hours, profiles: usage.data.profiles, names, now: Date.now() }; },
   'usage:reset': async () => { usage.reset(); return true; },
   'usage:export': async () => {
-    const r = await dialog.showSaveDialog(win, { defaultPath: 'simorgh-usage.csv', filters: [{ name: 'CSV', extensions: ['csv'] }] });
+    const r = await dialog.showSaveDialog(win, { defaultPath: 'paradis-usage.csv', filters: [{ name: 'CSV', extensions: ['csv'] }] });
     if (r.canceled || !r.filePath) return { canceled: true };
     fs.writeFileSync(r.filePath, usage.csv()); return { ok: true, path: r.filePath };
   },
@@ -415,13 +415,14 @@ function createWindow() {
     width: 504, height, minWidth: 400, minHeight: Math.min(640, height), maxWidth: 760,
     x: b && Number.isFinite(b.x) ? b.x : undefined, y: b && Number.isFinite(b.y) ? b.y : undefined,
     frame: false, show: false, backgroundColor: bgColor(), resizable: true, maximizable: false, fullscreenable: false,
-    title: 'Simorgh', icon: iconPath('icon.png'),
+    title: 'Paradis', icon: iconPath('icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, backgroundThrottling: true },
   });
   if (b && b.height) { try { win.setSize(Math.min(760, Math.max(400, b.width || 504)), Math.min(b.height, wa.height)); } catch { /* ignore */ } }
   win.setMenuBarVisibility(false);
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.once('ready-to-show', () => { if (!flag('hidden') && !flag('screenshots')) win.show(); });
+  win.on('show', () => updateTray());
   win.on('close', (e) => {
     try { store.setState('bounds2', win.getBounds()); } catch { /* ignore */ }
     if (!quitting && store.settings.minimizeToTray && tray) { e.preventDefault(); win.hide(); }
@@ -446,9 +447,13 @@ function updateTray() {
   if (!tray) return;
   const st = engine.getStatus();
   const on = st.state === 'connected';
-  try { tray.setImage(nativeImage.createFromPath(iconPath(on ? 'tray-on.png' : 'tray-off.png'))); } catch { /* ignore */ }
+  // status light: green = connected, amber = working, red = not connected
+  const light = on ? 'on' : (st.state === 'connecting' || st.state === 'disconnecting') ? 'busy' : 'off';
+  try { tray.setImage(nativeImage.createFromPath(iconPath(`tray-${light}.png`))); } catch { /* ignore */ }
+  // the same light on the taskbar button, so it is visible while the window is minimized
+  try { if (win && !win.isDestroyed() && isWin) win.setOverlayIcon(nativeImage.createFromPath(iconPath(`dot-${light}.png`)), on ? tr('on') : tr('off')); } catch { /* ignore */ }
   const p = findProfile(st.profileId || store.data.selectedId);
-  tray.setToolTip(`Simorgh — ${on ? tr('on') : tr('off')}${on && p ? ' · ' + p.name.slice(0, 40) : ''}`);
+  tray.setToolTip(`Paradis — ${on ? tr('on') : tr('off')}${on && p ? ' · ' + p.name.slice(0, 40) : ''}`);
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: tr('show'), click: showWindow },
     { type: 'separator' },
@@ -485,6 +490,7 @@ engine.on('stats', (x) => {
   const p = findProfile(st.profileId);
   if (p) usage.add({ id: p.id, name: p.name, country: p.country }, x.totalUp - usageRef.up, x.totalDown - usageRef.down, Math.min(5, Math.max(0, (now - usageRef.t) / 1000)));
   usageRef.up = x.totalUp; usageRef.down = x.totalDown; usageRef.t = now;
+  push('usage', { today: usage.today() });
 });
 engine.on('log', (l) => push('log', l));
 

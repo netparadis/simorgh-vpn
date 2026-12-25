@@ -10,7 +10,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ic = (n, cls) => `<svg class="ic ${cls || ''}" viewBox="0 0 24 24">${window.ICONS[n] || ''}</svg>`;
-  const LOGO = '<svg viewBox="0 0 256 256"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8090ff"/><stop offset="1" stop-color="#4a3fe0"/></linearGradient></defs><rect width="256" height="256" rx="62" fill="url(#lg)"/><path d="M58 180C58 106 116 62 200 60c-30 20-50 46-56 78Z" fill="#fff"/><path d="M80 196c14-42 52-66 108-72-26 18-42 40-46 66Z" fill="#fff" opacity=".78"/><path d="M110 206c16-24 40-34 72-36-18 12-26 26-28 40Z" fill="#fff" opacity=".55"/><circle cx="74" cy="200" r="11" fill="#2ee6a6"/></svg>';
+  const LOGO = '<svg viewBox="0 0 256 256"><defs><linearGradient id="plg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4FB4FF"/><stop offset=".55" stop-color="#2473FF"/><stop offset="1" stop-color="#1A45D6"/></linearGradient><linearGradient id="pls" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><rect x="8" y="8" width="240" height="240" rx="60" fill="url(#plg)"/><rect x="8" y="8" width="240" height="240" rx="60" fill="url(#pls)"/><path d="M97 192V78h42a37 37 0 0 1 0 74H97" fill="none" stroke="#fff" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   const S = {
     data: null, status: { state: 'disconnected' }, view: 'home', filter: 'all', query: '', sortPing: false,
@@ -606,6 +606,12 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     if ($('#v-usage .scroll')) $('#v-usage .scroll').scrollTop = top0;
     const ub = $('#uBars'); if (ub) ub.addEventListener('mousemove', (e) => { const b = e.target.closest('.u-bar'); const tip = $('#uTip'); if (!b || !tip) return; const x = R.bars[Number(b.dataset.i)]; tip.textContent = `${x.label}   ↓ ${fb(x.down)}   ↑ ${fb(x.up)}`; });
   }
+  // pushed by the main process every second while connected: keeps the numbers live
+  let usageDraw = 0;
+  function onUsageTick(x) {
+    const el = $('#usageToday'); if (el) el.textContent = x.today > 0 ? fb(x.today) : '';
+    if (S.view === 'usage' && !document.hidden && !menuEl && !overlay && Date.now() - usageDraw > 1900) { usageDraw = Date.now(); renderUsage(); }
+  }
   async function updateUsageToday() {
     const el = $('#usageToday'); if (!el) return;
     const U = await window.api.invoke('usage:get').catch(() => null); if (!U) return;
@@ -633,7 +639,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     const dark = s.theme === 'dark' || (s.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     document.documentElement.classList.toggle('reduce', !!s.reduceMotion);
-    $('#tbTitle').innerHTML = `<span>Simorgh</span>${S.data.admin && isWin() ? '<span class="tb-badge">Admin</span>' : ''}`;
+    $('#tbTitle').innerHTML = `<span>Paradis</span>${S.data.admin && isWin() ? '<span class="tb-badge">Admin</span>' : ''}`;
     $('#tbMin').innerHTML = ic('minus'); $('#tbClose').innerHTML = ic('x');
     $('#tbMin').title = t('minimize'); $('#tbClose').title = t('close');
   }
@@ -752,6 +758,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     } else if (type === 'status') onStatus(payload);
     else if (type === 'connError') showConnError(payload);
     else if (type === 'boot') hideSplash();
+    else if (type === 'usage') onUsageTick(payload);
     else if (type === 'stats') {
       S.stats = payload; S.hist.up.push(payload.up); S.hist.down.push(payload.down);
       if (S.hist.up.length > 60) { S.hist.up.shift(); S.hist.down.shift(); }

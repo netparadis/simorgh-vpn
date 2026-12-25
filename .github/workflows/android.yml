@@ -82,14 +82,14 @@ jobs:
           gradle --no-daemon :app:assembleRelease -Pabi=arm64-v8a
           V=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
           echo "VERSION=$V" >> "$GITHUB_ENV"
-          cp app/build/outputs/apk/release/app-release.apk "../Simorgh-$V-android-arm64-v8a.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "../Simorgh-$V-android-arm64-v8a.apk" | head -8
-          unzip -l "../Simorgh-$V-android-arm64-v8a.apk" | grep -E 'lib/|geo' | head -12
-          ls -la ../Simorgh-*.apk
+          cp app/build/outputs/apk/release/app-release.apk "../Paradis-$V-android-arm64-v8a.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "../Paradis-$V-android-arm64-v8a.apk" | head -8
+          unzip -l "../Paradis-$V-android-arm64-v8a.apk" | grep -E 'lib/|geo' | head -12
+          ls -la ../Paradis-*.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Simorgh-android-arm64-v8a
-          path: Simorgh-*-android-arm64-v8a.apk
+          name: Paradis-android-arm64-v8a
+          path: Paradis-*-android-arm64-v8a.apk
           compression-level: 0
       - name: Build debug + test APKs for the emulator (x86_64)
         working-directory: android
@@ -147,5 +147,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v$VERSION"; APK="Simorgh-$VERSION-android-arm64-v8a.apk"
-          if gh release view "$TAG" >/dev/null 2>&1; then gh release upload "$TAG" "$APK" --clobber; else gh release create "$TAG" "$APK" --title "Simorgh $VERSION (Android)" --notes-file extras/RELEASE-NOTES-ANDROID.md --target "$GITHUB_SHA"; fi
+          TAG="v$VERSION"; APK="Paradis-$VERSION-android-arm64-v8a.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then gh release upload "$TAG" "$APK" --clobber; else gh release create "$TAG" "$APK" --title "Paradis $VERSION" --notes-file extras/RELEASE-NOTES.md --target "$GITHUB_SHA"; fi

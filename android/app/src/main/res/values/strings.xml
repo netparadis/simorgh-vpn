@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Simorgh</string>
+    <string name="app_name">Paradis</string>
     <string name="notif_channel">VPN status</string>
     <string name="notif_connected">Connected</string>
     <string name="notif_connecting">Connecting…</string>

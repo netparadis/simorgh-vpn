@@ -1,15 +1,15 @@
-# سیمرغ (Simorgh)
+# پارادیس (Paradis)
 
 کلاینت **پرتابل ویندوز** برای **Xray-core** و **sing-box** با رابط کاربری دوزبانه (فارسی / English).
 
 ## دانلود و اجرا
 
-1. از بخش **Releases** همین ریپازیتوری فایل `Simorgh-…-win-x64-portable.zip` را دانلود کنید.
-2. فایل را Extract کنید و `Simorgh.exe` را اجرا کنید. نصب لازم نیست و همه‌چیز داخل همان پوشه می‌ماند.
+1. از بخش **Releases** همین ریپازیتوری فایل `Paradis-…-win-x64-portable.zip` را دانلود کنید.
+2. فایل را Extract کنید و `Paradis.exe` را اجرا کنید. نصب لازم نیست و همه‌چیز داخل همان پوشه می‌ماند.
 
 ### اندروید
 
-فایل `Simorgh-…-android-arm64-v8a.apk` را از بخش **Releases** دانلود و نصب کنید (اندروید ۷ به بالا، پردازنده‌های arm64).
+فایل `Paradis-…-android-arm64-v8a.apk` را از بخش **Releases** دانلود و نصب کنید (اندروید ۷ به بالا، پردازنده‌های arm64).
 نسخهٔ اندروید یک برنامهٔ کاملاً بومی است (Kotlin + Jetpack Compose، بدون WebView): `VpnService` + کتابخانهٔ hev-socks5-tunnel + هسته‌های Xray و sing-box.
 منطق خواندن لینک‌ها و ساخت کانفیگ به Kotlin منتقل شده و با خروجی نسخهٔ ویندوز (فایل `test/android-fixtures.js`) مقایسه می‌شود.
 سورس در پوشهٔ `android/` و کلید امضا در `android/signing/` قرار دارد.
@@ -35,7 +35,7 @@ npm run assets          # پرچم‌ها، فونت، آیکون‌ها، نق�
 node scripts/fetch-cores.js   # دانلود هسته‌های رسمی در پوشه cores
 npm start               # اجرای نسخهٔ توسعه
 npm test                # تست واحد + تست سرتاسری با هسته‌های واقعی
-node scripts/pack.js    # ساخت پوشهٔ پرتابل در dist/Simorgh
+node scripts/pack.js    # ساخت پوشهٔ پرتابل در dist/Paradis
 ```
 
 GitHub Actions (`.github/workflows/build.yml`) روی هر push به `main` همهٔ تست‌ها را روی لینوکس و ویندوز اجرا می‌کند
@@ -52,10 +52,10 @@ GitHub Actions (`.github/workflows/build.yml`) روی هر push به `main` هم
 
 ## English
 
-Simorgh is a portable Windows client for Xray-core and sing-box with a Persian/English Material-style UI:
+Paradis is a portable Windows client for Xray-core and sing-box with a Persian/English Material-style UI:
 share links and subscriptions, system proxy / TUN / port-only modes, firewall kill switch, per-app split
 tunneling, routing rules, real-delay ping, exit IP and country flags. Download the zip from **Releases**,
-extract it and run `Simorgh.exe`.
+extract it and run `Paradis.exe`.
 
 ## مجوزها
 

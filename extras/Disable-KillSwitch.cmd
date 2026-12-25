@@ -1,5 +1,5 @@
 @echo off
-rem Emergency only. Simorgh restores the internet by itself (when it is opened, and at every logon);
+rem Emergency only. Paradis restores the internet by itself (when it is opened, and at every logon);
 rem use this file if the app's folder was deleted while the kill switch was on.
 rem It asks Windows for administrator rights by itself: just double-click it.
 net session >nul 2>&1

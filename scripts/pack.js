@@ -1,5 +1,5 @@
 'use strict';
-// Builds the portable Windows folder: dist/Simorgh/{Simorgh.exe, cores/, ...}
+// Builds the portable Windows folder: dist/Paradis/{Paradis.exe, cores/, ...}
 const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..');
@@ -10,12 +10,12 @@ const pkg = require(path.join(root, 'package.json'));
   const out = path.join(root, 'dist');
   fs.rmSync(out, { recursive: true, force: true });
   const [appDir] = await packager({
-    dir: root, out, name: 'Simorgh', platform: 'win32', arch: 'x64', overwrite: true, asar: false, prune: true,
+    dir: root, out, name: 'Paradis', platform: 'win32', arch: 'x64', overwrite: true, asar: false, prune: true,
     icon: path.join(root, 'src', 'renderer', 'img', 'icon.ico'), appVersion: pkg.version, appCopyright: 'MIT License',
-    win32metadata: { CompanyName: 'Simorgh', ProductName: 'Simorgh', FileDescription: 'Simorgh', OriginalFilename: 'Simorgh.exe' },
+    win32metadata: { CompanyName: 'Paradis', ProductName: 'Paradis', FileDescription: 'Paradis', OriginalFilename: 'Paradis.exe' },
     ignore: [/^\/(cores|dist|test|scripts|data|extras|\.github|\.git)($|\/)/, /^\/(README.*|\.gitignore|package-lock\.json)$/],
   });
-  const final = path.join(out, 'Simorgh');
+  const final = path.join(out, 'Paradis');
   fs.rmSync(final, { recursive: true, force: true });
   fs.renameSync(appDir, final);
   const coresSrc = path.join(root, 'cores');

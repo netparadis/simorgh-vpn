@@ -35,6 +35,9 @@ class Usage {
     if (!this.timer) this.timer = setTimeout(() => this.flush(), 15000);
   }
 
+  /** Bytes used today (upload + download). */
+  today(now = new Date()) { const d = this.data.days[dayKey(now)]; return d ? d.up + d.down : 0; }
+
   session(profile) {
     if (!profile) return;
     const pr = this.data.profiles[profile.id] || (this.data.profiles[profile.id] = { up: 0, down: 0, secs: 0, sessions: 0, first: Date.now() });
