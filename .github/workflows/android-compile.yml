@@ -26,7 +26,7 @@ jobs:
           gradle-version: 8.11.1
       - name: Compile and run the logic tests
         working-directory: android
-        run: gradle --no-daemon -q :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest -Pabi=x86_64 2>&1 | grep -vE "^w: " | tee ../compile.txt; test ${PIPESTATUS[0]} -eq 0
+        run: gradle --no-daemon -q :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest -Pabi=x86_64 > ../compile.txt 2>&1 && echo COMPILE-OK || { grep -vE "^w: |^Picked up" ../compile.txt | head -150; exit 1; }
       - name: Lint (reported, not fatal)
         if: always()
         working-directory: android

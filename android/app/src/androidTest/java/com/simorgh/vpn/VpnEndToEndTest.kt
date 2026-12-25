@@ -5,7 +5,6 @@ import android.os.ParcelFileDescriptor
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.simorgh.vpn.core.XrayConfig
 import com.simorgh.vpn.ui.Nav
 import com.simorgh.vpn.ui.Ui
 import kotlinx.coroutines.runBlocking
@@ -100,8 +99,6 @@ class VpnEndToEndTest {
 
     private fun runScenario() {
         shell("appops set ${ctx.packageName} ACTIVATE_VPN allow")
-        // the test server listens on loopback; dial it through the relay exactly as a public plain-VLESS server would be
-        XrayConfig.forceRelay = false
         Cores.prepareAssets(ctx)
         Cores.awaitAssets()
         assertTrue("geo assets extracted", File(Cores.geoDir(ctx), "geoip.dat").length() > 1000)

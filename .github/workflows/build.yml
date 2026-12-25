@@ -6,6 +6,7 @@ on:
     paths-ignore:
       - 'android/**'
       - '.github/workflows/android.yml'
+      - '.github/workflows/android-compile.yml'
       - 'test/android-fixtures.js'
       - 'scripts/build-android-*'
       - 'extras/RELEASE-NOTES-ANDROID.md'
