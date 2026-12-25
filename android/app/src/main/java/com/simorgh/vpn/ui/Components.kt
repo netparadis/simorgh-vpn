@@ -267,7 +267,7 @@ fun Field(
             ) {
                 if (leading != null) { Ic(leading, pal.muted, 18.dp); Spacer(Modifier.width(10.dp)) }
                 Box(Modifier.weight(1f)) {
-                    if (value.isEmpty()) Txt(placeholder, color = pal.muted, size = style.fontSize, maxLines = if (singleLine) 1 else 3, ltr = ltr && placeholder.all { it.code < 128 })
+                    if (value.isEmpty()) Txt(placeholder, color = pal.muted, size = style.fontSize, maxLines = if (singleLine) 1 else 3, ltr = ltr, align = if (ltr) TextAlign.Left else null)
                     inner()
                 }
                 if (trailing != null) { Spacer(Modifier.width(8.dp)); trailing() }
