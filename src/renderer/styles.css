@@ -357,3 +357,23 @@ html.reduce *, html.reduce *::before, html.reduce *::after { animation-duration:
 [dir='ltr'] .flip-ltr { transform: scaleX(-1); }
 .power-ring .prog { stroke-dasharray: 402; stroke-dashoffset: 402; }
 .power-wrap.busy .prog { stroke-dashoffset: 290; }
+
+/* ---- calmer layout pass ---- */
+.scroll { padding: 0 20px 112px; }
+.page-head { padding: 8px 22px 14px; }
+.search { margin: 0 20px 12px; } .chips { padding: 0 20px 12px; }
+.row { padding: 14px 16px; gap: 14px; min-height: 72px; }
+.row-title { font-size: 15.5px; gap: 8px; }
+.row-title .t { flex: 0 1 auto; }
+.row-sub { font-size: 12px; margin-top: 2px; direction: inherit; justify-content: flex-start !important; }
+.row-sub bdi { overflow: hidden; text-overflow: ellipsis; }
+.row-meta .badge { min-width: 58px; justify-content: center; height: 26px; }
+.home-top { padding: 6px 22px 0; }
+.home-card { padding: 22px 22px 96px; }
+.sel { margin-inline-end: 152px; gap: 14px; }
+.sel-go { color: var(--muted); width: 18px; height: 18px; margin-inline-start: auto; }
+.home-seg { margin-top: 16px; } .stats { margin-top: 14px; gap: 14px; }
+.stat { padding: 14px 16px 0; } .spark { width: calc(100% + 32px); margin: 4px -16px 0; height: 30px; opacity: .85; }
+.srow { padding: 14px 16px; gap: 14px; } .sblock { padding: 16px; }
+.group-title { margin: 22px 8px 10px; }
+.fab { inset-inline-start: 22px; bottom: 96px; }

@@ -42,7 +42,7 @@ async function run({ win, engine, store, dir, pushData, app }) {
     await js("window.__ui.openAdd()"); await shot('04-add-dark');
     await js("document.querySelector('.scrim').dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));window.__ui.go('subs')"); await shot('05-subs-dark');
     await js("window.__ui.go('settings')"); await shot('06-settings-dark');
-    await js("document.querySelector('#setScroll').scrollTop=520"); await shot('07-settings2-dark');
+    await js("window.__ui.openSub('routing')"); await shot('07-routing-dark');
     await js("window.__ui.openSub('split')"); await shot('08-split-dark');
     await js("window.__ui.openSub('advanced')"); await shot('09-advanced-dark');
     store.settings.theme = 'light'; pushData(); await wait(300);

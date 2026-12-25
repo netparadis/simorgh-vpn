@@ -14,7 +14,7 @@
       this.base = document.createElement('canvas'); this.baseKey = '';
       this.imgs = {}; this.hit = []; this.running = false; this.reduce = false; this.dirty = true; this.last = 0; this.t0 = performance.now();
       this.onPick = null; this.youLabel = 'You'; this.dots = null;
-      this.stars = Array.from({ length: 70 }, (_, i) => ({ x: hash(i, 1), y: hash(i, 2) * 0.55, r: 0.4 + hash(i, 3) * 1.1, p: hash(i, 4) * 6.28 }));
+      this.stars = Array.from({ length: 36 }, (_, i) => ({ x: hash(i, 1), y: hash(i, 2) * 0.55, r: 0.4 + hash(i, 3) * 1.1, p: hash(i, 4) * 6.28 }));
       canvas.addEventListener('click', (e) => { const h = this.pick(e); if (h && this.onPick) this.onPick(h.code); });
       canvas.addEventListener('mousemove', (e) => { canvas.style.cursor = this.pick(e) ? 'pointer' : 'default'; });
       this.buildDots();
@@ -95,10 +95,6 @@
       const W = this.c.clientWidth; const H = this.c.clientHeight;
       g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
       const v = this.view;
-      // graticule
-      g.lineWidth = 1; g.strokeStyle = this.dark ? 'rgba(124,139,255,.07)' : 'rgba(79,94,232,.08)';
-      for (let lon = -180; lon <= 180; lon += 15) { g.beginPath(); for (let lat = 78; lat >= -56; lat -= 6) { const p = this.project(lat, lon); if (lat === 78) g.moveTo(p.x, p.y); else g.lineTo(p.x, p.y); } g.stroke(); }
-      for (let lat = 75; lat >= -45; lat -= 15) { g.beginPath(); let first = true; for (let d = -130; d <= 130; d += 6) { const p = this.project(lat, v.lon + d); if (first) { g.moveTo(p.x, p.y); first = false; } else g.lineTo(p.x, p.y); } g.stroke(); }
       const base = this.dark ? [124, 139, 255] : [79, 94, 232];
       const lit = this.dark ? [255, 190, 90] : [245, 138, 31];
       const lonSpan = (W / v.k) * 0.9 + 12;
@@ -172,6 +168,14 @@
       const list = this.pins.map((p) => ({ p, pt: this.project(p.lat, p.lon) })).filter((o) => o.pt.x > -30 && o.pt.x < W + 30 && o.pt.y > this.viewport.top - 60 && o.pt.y < H).sort((a, b) => (a.p.code === this.sel ? 1 : b.p.code === this.sel ? -1 : a.pt.y - b.pt.y));
       for (const { p, pt } of list) {
         const isSel = p.code === this.sel;
+        if (!isSel) {
+          // other locations: a quiet dot only
+          const c2 = this.dark ? 'rgba(46,230,166,.9)' : 'rgba(20,184,134,.95)';
+          ctx.fillStyle = this.dark ? 'rgba(46,230,166,.18)' : 'rgba(20,184,134,.18)'; ctx.beginPath(); ctx.arc(pt.x, pt.y, 7, 0, 6.2832); ctx.fill();
+          ctx.fillStyle = c2; ctx.beginPath(); ctx.arc(pt.x, pt.y, 3, 0, 6.2832); ctx.fill();
+          this.hit.push({ x: pt.x, y: pt.y, r: 9, code: p.code });
+          continue;
+        }
         const sc = Math.min(1.25, Math.max(0.7, pt.s));
         const r = (isSel ? 19 : 12.5) * sc; const stem = (isSel ? 58 : 30) * sc;
         const col = isSel ? (on ? green : busy ? '#f5a524' : blue) : (this.dark ? 'rgba(46,230,166,.85)' : 'rgba(20,184,134,.9)');

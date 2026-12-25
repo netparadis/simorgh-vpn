@@ -49,12 +49,12 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   }
   function pingLevel(ms) { if (ms == null || ms < 0) return 0; if (ms < 150) return 4; if (ms < 350) return 3; if (ms < 700) return 2; return 1; }
   function pingHtml(p) {
-    if (S.pinging.has(p.id)) return `<span class="spinner"></span><span class="badge blue">${t('testing')}</span>`;
+    if (S.pinging.has(p.id)) return `<span class="spinner"></span>`;
     if (!p.supported) return `<span class="badge gray">${t('unsupported')}</span>`;
     if (p.ping == null) return '';
-    if (p.ping < 0) return `<span class="bars"><i></i><i></i><i></i><i></i></span><span class="badge red">${t('noResponse')}</span>`;
+    if (p.ping < 0) return `<span class="badge red">${t('noResponse')}</span>`;
     const l = pingLevel(p.ping);
-    return `<span class="bars l${l}"><i></i><i></i><i></i><i></i></span><span class="badge ${l >= 3 ? 'green' : l === 2 ? 'amber' : 'red'}">${num(p.ping)}ms</span>`;
+    return `<span class="badge ${l >= 3 ? 'green' : l === 2 ? 'amber' : 'red'}">${num(p.ping)} ms</span>`;
   }
   function locName(p) { return p.country ? window.I18N.country(p.country) : p.name; }
   function ripple(e) {
@@ -246,7 +246,6 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
           <div class="stat down"><div class="stat-cap">${ic('arrow-down')}${t('download')}</div><div class="stat-val"><span id="dv">0</span><small id="du">Kbps</small></div><svg class="spark" id="spDown" viewBox="0 0 200 34" preserveAspectRatio="none"></svg></div>
           <div class="stat up"><div class="stat-cap">${ic('arrow-up')}${t('upload')}</div><div class="stat-val"><span id="uv">0</span><small id="uu">Kbps</small></div><svg class="spark" id="spUp" viewBox="0 0 200 34" preserveAspectRatio="none"></svg></div>
         </div>
-        <div class="home-hint" data-act="go-locations">${ic('chevron-up')}<span>${t('chooseLocation')}</span></div>
       </div>`;
     S.map = new window.WorldMap($('#map'), $('#mapLabel'));
     S.map.onPick = (code) => { const list = profiles().filter((p) => p.country === code && p.supported); if (!list.length) return; list.sort((a, b) => ((a.ping > 0 ? a.ping : 9e9) - (b.ping > 0 ? b.ping : 9e9))); selectProfile(list[0].id); };
@@ -273,14 +272,14 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       const cur = seen.get(p.country); const score = (p.id === S.data.selectedId ? -1e9 : 0) + (p.favorite ? -1e6 : 0) + (p.ping > 0 ? p.ping : 5e5);
       if (!cur || score < cur.score) seen.set(p.country, { score, p });
     }
-    let pins = [...seen.entries()].sort((a, b) => a[1].score - b[1].score).slice(0, 16).map(([code]) => ({ code, lat: window.COUNTRIES[code][0], lon: window.COUNTRIES[code][1] }));
+    let pins = [...seen.entries()].sort((a, b) => a[1].score - b[1].score).slice(0, 8).map(([code]) => ({ code, lat: window.COUNTRIES[code][0], lon: window.COUNTRIES[code][1] }));
     const selCode = sel && sel.country && window.COUNTRIES[sel.country] ? sel.country : null;
     const on = S.status.state === 'connected';
     const ms = sel && sel.ping > 0 ? `<b class="ltr" style="color:var(--green-text)">${num(sel.ping)}ms</b>` : '';
     const labelHtml = selCode ? `<span class="dot" style="color:${on ? 'var(--green-2)' : 'var(--muted)'}"></span><span>${esc(window.I18N.country(selCode))}</span>${ms}` : '';
     S.map.reduce = !!st().reduceMotion;
     S.map.setTheme(document.documentElement.dataset.theme === 'dark');
-    S.map.setData({ pins, you: youLoc(), selected: selCode, state: S.status.state, youLabel: t('you'), labelHtml });
+    S.map.setData({ pins, you: youLoc(), selected: selCode, state: S.status.state, youLabel: t('you'), labelHtml: '' });
   }
   function sparkPath(arr) {
     const n = 40; const a = arr.slice(-n); while (a.length < n) a.unshift(0);
@@ -329,7 +328,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       const info = active && s.ipInfo ? [s.ipInfo.city, s.ipInfo.isp].filter(Boolean).join(' · ') : sel.name;
       const d = active && s.delay ? s.delay : sel.ping;
       const ms = d > 0 ? `<span class="ms ltr">${num(d)}ms</span>` : d < 0 && active ? `<span style="color:var(--red-text);font-weight:700">${t('timeout')}</span>` : '';
-      $('#sel').innerHTML = `${flagHtml(sel.country, 'lg')}<div class="sel-main"><div class="sel-cap">${sel.desc ? esc(sel.desc) : t('selectedLocation')}${active && s.core ? ` · ${s.core === 'xray' ? 'Xray' : 'sing-box'}` : ''}</div><div class="sel-name">${esc(locName(sel))}</div><div class="sel-sub">${ms}<bdi style="overflow:hidden;text-overflow:ellipsis">${esc(info)}</bdi></div></div>`;
+      $('#sel').innerHTML = `${flagHtml(sel.country, 'lg')}<div class="sel-main"><div class="sel-cap">${sel.desc ? esc(sel.desc) : t('selectedLocation')}${active && s.core ? ` · ${s.core === 'xray' ? 'Xray' : 'sing-box'}` : ''}</div><div class="sel-name">${esc(locName(sel))}</div><div class="sel-sub">${ms}<bdi style="overflow:hidden;text-overflow:ellipsis">${esc(info)}</bdi></div></div>${ic('chevron-left', 'flip-ltr sel-go')}`;
     }
     const mode = st().mode;
     $('#modeSeg').innerHTML = [['proxy', 'monitor-smartphone', 'modeProxy'], ['tun', 'network', 'modeTun'], ['manual', 'cable', 'modeManual']].map(([m, i, l]) => `<button class="${mode === m ? 'active' : ''}" data-act="set-mode" data-v="${m}">${ic(i)}${t(l)}</button>`).join('');
@@ -340,9 +339,8 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   function renderLocations() {
     $('#v-locations').innerHTML = `
       <div class="page-head"><h1>${t('locations')}</h1>
-        <button class="head-btn icon ${S.sortPing ? 'active' : ''}" data-act="sort" title="${t('sortByPing')}">${ic('gauge')}</button>
-        <button class="head-btn icon" data-act="add-clip" title="${t('pasteClipboard')} (Ctrl+V)">${ic('clipboard-paste')}</button>
-        <button class="head-btn rp" data-act="ping-all" id="pingAll"></button></div>
+        <button class="head-btn rp" data-act="ping-all" id="pingAll"></button>
+        <button class="head-btn icon" data-act="loc-menu">${ic('ellipsis-vertical')}</button></div>
       <label class="search">${ic('search')}<input id="q" placeholder="${esc(t('searchPh'))}" value="${esc(S.query)}"></label>
       <div class="chips" id="chips"></div>
       <div class="scroll" id="listWrap"></div>
@@ -362,12 +360,12 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   }
   function rowHtml(p) {
     const s = S.status; const isSel = p.id === S.data.selectedId; const live = isSel && s.state === 'connected' && s.profileId === p.id;
-    const title = p.country ? `${window.I18N.country(p.country)}` : p.name;
-    const showName = p.country && p.name ? p.name : '';
+    const title = p.country ? window.I18N.country(p.country) : p.name;
+    const sub = [p.country && p.name ? p.name : '', p.desc].filter(Boolean).join('  ·  ');
     return `<div class="row ${isSel ? 'selected' : ''} ${p.supported ? '' : 'off'}" data-id="${p.id}">
       ${flagHtml(p.country)}
-      <div class="row-main"><div class="row-title">${p.favorite ? `<svg class="fav" viewBox="0 0 24 24">${window.ICONS.star}</svg>` : ''}<span class="t">${esc(title)}</span>${showName ? `<span class="t" style="color:var(--muted);font-weight:500;font-size:12.5px;flex:1;min-width:0">${esc(showName)}</span>` : ''}</div>
-      <div class="row-sub"><span>${esc(p.desc)}</span>${live ? `<span class="on">· ${t('connected')}</span>` : ''}${p.insecure ? `<span class="warn">· ${t('insecureTag')}</span>` : ''}</div></div>
+      <div class="row-main"><div class="row-title"><span class="t">${esc(title)}</span>${p.favorite ? `<svg class="fav" viewBox="0 0 24 24">${window.ICONS.star}</svg>` : ''}${live ? `<span class="badge green" style="height:20px;font-size:11px">${t('connected')}</span>` : ''}</div>
+      <div class="row-sub"><bdi>${esc(sub)}</bdi>${p.insecure ? `<span class="warn">· ${t('insecureTag')}</span>` : ''}</div></div>
       <div class="row-meta" data-ping="${p.id}">${pingHtml(p)}</div>
       <button class="icon-btn more" data-act="row-menu">${ic('ellipsis-vertical')}</button></div>`;
   }
@@ -442,32 +440,20 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     const apps = (s.splitApps || []).length;
     const splitVal = s.splitMode === 'off' || !apps ? t('sSplitOff') : t('sSplitN', { n: num(apps), m: s.splitMode === 'exclude' ? t('sSplitExclude') : t('sSplitInclude') });
     const adminNote = !S.data.admin && isWin() ? ` <span class="badge amber" style="height:18px;font-size:10px;padding:0 6px">Admin</span>` : '';
+    const onoff = (b) => (b ? t('on') : t('off'));
     $('#v-settings').innerHTML = `<div class="page-head"><h1>${t('settings')}</h1></div><div class="scroll" id="setScroll">
       <div class="group-title" style="margin-top:0">${t('sConnection')}</div><div class="card">
         <div class="sblock"><div class="lbl"><span class="tile">${ic('waypoints')}</span><div class="srow-main"><b>${t('sMode')}${s.mode === 'tun' ? adminNote : ''}</b><small>${t(s.mode === 'tun' ? 'sModeTunD' : s.mode === 'manual' ? 'sModeManualD' : 'sModeProxyD')}</small></div></div>${segc('mode', [['proxy', t('modeProxy')], ['tun', t('modeTun')], ['manual', t('modeManual')]], s.mode)}</div>
-        <div class="sblock"><div class="lbl"><span class="tile green">${ic('cpu')}</span><div class="srow-main"><b>${t('sCore')}</b><small>${t('sCoreD')}</small></div></div>${segc('core', [['auto', t('sCoreAuto')], ['xray', 'Xray' + (v.xray ? ' ' + v.xray : '')], ['singbox', 'sing-box' + (v.singbox ? ' ' + v.singbox : '')]], s.core)}</div></div>
+        <div class="sblock"><div class="lbl"><span class="tile green">${ic('cpu')}</span><div class="srow-main"><b>${t('sCore')}</b><small>${t('sCoreD')}</small></div></div>${segc('core', [['auto', t('sCoreAuto')], ['xray', 'Xray'], ['singbox', 'sing-box']], s.core)}</div></div>
       <div class="group-title">${t('sProtection')}</div><div class="card">
         ${srow('shield', 'red', t('sKill') + (s.killSwitch ? adminNote : ''), t('sKillD'), sw('killSwitch', s.killSwitch))}
         ${s.killSwitch ? srow('network', '', t('sKsLan'), t('sKsLanD'), sw('ksAllowLan', s.ksAllowLan)) : ''}
         ${srow('split', '', t('sSplit'), esc(splitVal), chev(), nav('split'))}</div>
-      <div class="group-title">${t('sRouting')}</div><div class="card">
-        ${srow('map-pin', 'green', t('sIran'), t('sIranD'), sw('bypassIran', s.bypassIran))}
-        ${srow('server', '', t('sLan'), t('sLanD'), sw('bypassLan', s.bypassLan))}
-        ${srow('ban', 'red', t('sAds'), t('sAdsD'), sw('blockAds', s.blockAds))}
-        ${srow('zap', 'amber', t('sQuic'), t('sQuicD'), sw('blockQuic', s.blockQuic))}
-        ${srow('route', '', t('sRules'), t('sRulesD'), chev(), nav('rules'))}
-        ${srow('globe', 'green', t('sDns'), t('sDnsD'), chev(), nav('dns'))}
-        ${srow('sliders-horizontal', 'orange', t('sAdvanced'), t('sAdvancedD'), chev(), nav('advanced'))}</div>
-      <div class="group-title">${t('sApp')}</div><div class="card">
-        ${srow('languages', '', t('sLang'), '', segc('language', [['fa', 'فارسی'], ['en', 'English']], s.language).replace('class="seg"', 'class="seg" style="width:150px"'))}
-        ${srow('palette', 'amber', t('sTheme'), '', sel('theme', [['dark', t('themeDark')], ['light', t('themeLight')], ['system', t('themeSystem')]], s.theme))}
-        ${srow('bolt', '', t('sMotion'), t('sMotionD'), sw('reduceMotion', s.reduceMotion))}
-        ${srow('rocket', 'green', t('sAutoStart'), '', sw('autoStart', s.autoStart))}
-        ${srow('play', 'green', t('sAutoConnect'), t('sAutoConnectD'), sw('autoConnect', s.autoConnect))}
-        ${srow('refresh-cw', '', t('sReconnect'), t('sReconnectD'), sw('autoReconnect', s.autoReconnect))}
-        ${srow('app-window', '', t('sTray'), t('sTrayD'), sw('minimizeToTray', s.minimizeToTray))}
-        ${srow('layers', 'amber', t('sSubAuto'), '', sel('subAutoUpdateHours', [[0, t('off')], [6, t('everyNh', { n: num(6) })], [12, t('everyNh', { n: num(12) })], [24, t('everyNh', { n: num(24) })]], s.subAutoUpdateHours))}</div>
-      <div class="group-title"></div><div class="card">
+      <div class="group-title">${t('sMore')}</div><div class="card">
+        ${srow('route', 'green', t('sRouting'), t('sRoutingD'), chev(), nav('routing'))}
+        ${srow('globe', '', t('sDns'), t('sDnsD'), chev(), nav('dns'))}
+        ${srow('sliders-horizontal', 'orange', t('sAdvanced'), t('sAdvancedD'), chev(), nav('advanced'))}
+        ${srow('palette', 'amber', t('sApp'), t('sAppD'), chev(), nav('app'))}
         ${srow('terminal', '', t('sLogs'), t('sLogsD'), chev(), nav('logs'))}
         ${srow('info', '', t('sAbout'), `${t('version')} ${esc(S.data.appVersion)}`, chev(), nav('about'))}</div>
       </div><div class="subpage" id="subpage"></div>`;
@@ -489,6 +475,24 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
         <div class="group-title">${t('sSplit')}</div><div class="card">${apps.length ? apps.map((a, i) => `<div class="app-row"><span class="tile">${ic('app-window')}</span><b title="${esc(a.path || '')}">${esc(a.name)}</b><button class="icon-btn" data-act="app-del" data-i="${i}">${ic('x')}</button></div>`).join('') : `<div class="empty" style="padding:26px">${t('noApps')}</div>`}</div>
         <div style="display:flex;gap:8px;margin-top:12px"><input class="input ltr" id="appName" placeholder="${esc(t('appNamePh'))}" style="flex:1"><button class="btn tonal" data-act="app-add-name">${ic('plus')}</button></div>
         <button class="btn primary block rp" data-act="app-pick" style="margin-top:10px">${ic('folder-open')}${t('addApp')}</button></div>`;
+    } else if (p === 'routing') {
+      h = subHead(t('sRouting')) + `<div class="scroll"><div class="card">
+        ${srow('map-pin', 'green', t('sIran'), t('sIranD'), sw('bypassIran', s.bypassIran))}
+        ${srow('server', '', t('sLan'), t('sLanD'), sw('bypassLan', s.bypassLan))}
+        ${srow('ban', 'red', t('sAds'), t('sAdsD'), sw('blockAds', s.blockAds))}
+        ${srow('zap', 'amber', t('sQuic'), t('sQuicD'), sw('blockQuic', s.blockQuic))}</div>
+        <div class="group-title"></div><div class="card">${srow('route', '', t('sRules'), t('sRulesD'), chev(), nav('rules'))}</div></div>`;
+    } else if (p === 'app') {
+      h = subHead(t('sApp')) + `<div class="scroll"><div class="card">
+        ${srow('languages', '', t('sLang'), '', segc('language', [['fa', 'فارسی'], ['en', 'English']], s.language).replace('class="seg"', 'class="seg" style="width:170px"'))}
+        ${srow('palette', 'amber', t('sTheme'), '', sel('theme', [['dark', t('themeDark')], ['light', t('themeLight')], ['system', t('themeSystem')]], s.theme))}
+        ${srow('bolt', '', t('sMotion'), t('sMotionD'), sw('reduceMotion', s.reduceMotion))}</div>
+        <div class="group-title"></div><div class="card">
+        ${srow('rocket', 'green', t('sAutoStart'), '', sw('autoStart', s.autoStart))}
+        ${srow('play', 'green', t('sAutoConnect'), t('sAutoConnectD'), sw('autoConnect', s.autoConnect))}
+        ${srow('refresh-cw', '', t('sReconnect'), t('sReconnectD'), sw('autoReconnect', s.autoReconnect))}
+        ${srow('app-window', '', t('sTray'), t('sTrayD'), sw('minimizeToTray', s.minimizeToTray))}
+        ${srow('layers', 'amber', t('sSubAuto'), '', sel('subAutoUpdateHours', [[0, t('off')], [6, t('everyNh', { n: num(6) })], [12, t('everyNh', { n: num(12) })], [24, t('everyNh', { n: num(24) })]], s.subAutoUpdateHours))}</div></div>`;
     } else if (p === 'rules') {
       const ta = (key, label, color, icon) => `<div class="group-title" style="display:flex;align-items:center;gap:8px"><span class="badge ${color}">${ic(icon)}</span>${t(label)}</div><textarea class="textarea" data-list="${key}" placeholder="${esc(t('rulesPh'))}" style="height:104px">${esc((s[key] || []).join('\n'))}</textarea>`;
       h = subHead(t('rulesTitle')) + `<div class="scroll"><div class="info-box">${ic('info')}<span>${t('rulesHint')}</span></div>${ta('directDomains', 'rDirect', 'green', 'arrow-up')}${ta('proxyDomains', 'rProxy', 'blue', 'shield-check')}${ta('blockDomains', 'rBlock', 'red', 'ban')}</div>`;
@@ -573,7 +577,12 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     'add-screen': async () => reportImport(await api.invoke('import:qrScreen')), 'add-qrimg': async () => reportImport(await api.invoke('import:qrImage')),
     'add-manual': openManual, 'add-file': async () => reportImport(await api.invoke('import:file')),
     'ping-all': () => { if (S.pingRunning) api.invoke('ping:stop'); else api.invoke('ping:run', filtered().map((p) => p.id)); },
-    sort: () => { S.sortPing = !S.sortPing; renderLocations(); },
+    'loc-menu': (el) => openMenu(el, [
+      { k: 'p', icon: 'clipboard-paste', label: t('pasteClipboard'), fn: async () => reportImport(await api.invoke('import:clipboard')) },
+      { k: 's', icon: 'gauge', label: t('sortByPing') + (S.sortPing ? ' ✓' : ''), fn: () => { S.sortPing = !S.sortPing; renderList(); } },
+      '-',
+      { k: 'd', icon: 'trash-2', label: t('deleteDead'), danger: true, fn: async () => { const ids = filtered().filter((p) => p.ping != null && p.ping < 0).map((p) => p.id); if (!ids.length) { toast('info', t('noDead')); return; } if (await confirmDlg(t('deleteDeadQ', { n: num(ids.length) }), t('delete'), true)) { await api.invoke('profiles:delete', ids); toast('ok', t('deleted')); } } },
+    ]),
     filter: (el) => { S.filter = el.dataset.v; renderList(); },
     'row-menu': (el, e) => { e.stopPropagation(); rowMenu(el); },
     'sub-menu': (el) => {
