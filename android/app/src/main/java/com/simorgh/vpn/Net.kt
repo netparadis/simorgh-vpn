@@ -75,6 +75,22 @@ object Net {
         -1
     }
 
+    /**
+     * Latency through a proxy port. Some servers cannot reach a particular test address (or cannot
+     * resolve names the way the core asks them to), so a working server is not called dead after one
+     * failed address: an HTTPS address and finally a plain IP address (no DNS involved) are tried as well.
+     */
+    fun probe(port: Int, url: String, thorough: Boolean): Int {
+        val first = measure(port, url, if (thorough) 7000 else 6000)
+        if (first > 0) return first
+        for (alt in (if (thorough) listOf("https://www.google.com/generate_204", "http://cp.cloudflare.com/generate_204", "https://8.8.8.8/") else listOf("https://www.google.com/generate_204", "https://8.8.8.8/"))) {
+            if (alt == url) continue
+            val ms = measure(port, alt, 4500)
+            if (ms > 0) return ms
+        }
+        return -1
+    }
+
     fun tcpPing(host: String, port: Int, timeoutMs: Int): Int = try {
         val t0 = System.nanoTime()
         Socket().use { it.connect(InetSocketAddress(host, port), timeoutMs) }

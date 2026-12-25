@@ -684,13 +684,14 @@ object App {
         scope.launch {
             var d = -1
             for (n in 0 until 3) {
-                d = withContext(Dispatchers.IO) { Net.measure(port, testUrl, 7000) }
+                d = withContext(Dispatchers.IO) { Net.probe(port, testUrl, true) }
                 if (d > 0 || !same()) break
                 delay(700)
             }
             if (!same()) return@launch
             status = status.copy(delay = d)
-            store.find(profileId)?.let { it["ping"] = d; pings[profileId] = d; store.save() }
+            // a failed probe on a live tunnel is not proof that the server is bad: only remember real measurements
+            if (d > 0) store.find(profileId)?.let { it["ping"] = d; pings[profileId] = d; store.save() }
         }
         scope.launch {
             val info = withContext(Dispatchers.IO) { lookupIp(port) } ?: return@launch
@@ -814,7 +815,7 @@ object App {
                 items.map { item ->
                     async {
                         gate.withPermit {
-                            var ms = withContext(Dispatchers.IO) { Net.measure(item.port, url, 7000) }
+                            var ms = withContext(Dispatchers.IO) { Net.probe(item.port, url, false) }
                             if (ms > 0) { val again = withContext(Dispatchers.IO) { Net.measure(item.port, url, 5000) }; if (again > 0) ms = minOf(ms, again) }
                             onPing(item.profile.s("id"), ms)
                         }

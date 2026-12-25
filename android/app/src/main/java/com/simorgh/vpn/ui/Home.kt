@@ -121,7 +121,7 @@ fun HomeScreen() {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 AnimatedVisibility(st.errorCode != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { ErrorBanner(st) }
                 // the tunnel is up but nothing comes back through it: tell the user instead of looking "connected"
-                AnimatedVisibility(st.connected && st.delay < 0, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { NoReplyBanner() }
+                AnimatedVisibility(st.connected && st.delay < 0 && App.speed.totalDown < 2048, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { NoReplyBanner() }
             }
 
             // ---- power button
@@ -153,7 +153,9 @@ fun HomeScreen() {
                                 Txt(listOf(country, sel.desc).filter { it.isNotEmpty() }.joinToString(" · "), size = 12.sp, color = pal.muted, maxLines = 1)
                             }
                             Spacer(Modifier.width(8.dp))
-                            val ms = if (st.connected && st.profileId == sel.id && st.delay != 0) st.delay else App.pings[sel.id]
+                            // while traffic is flowing, a failed latency probe is not shown as "failed"
+                            val live = st.connected && st.profileId == sel.id
+                            val ms = if (live && st.delay > 0) st.delay else if (live && st.delay < 0 && App.speed.totalDown >= 2048) null else if (live && st.delay != 0) st.delay else App.pings[sel.id]
                             PingBadge(ms, App.pinging.contains(sel.id) || (st.connected && st.delay == 0 && st.profileId == sel.id))
                             Spacer(Modifier.width(6.dp))
                             Forward()

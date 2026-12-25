@@ -35,13 +35,16 @@ import com.simorgh.vpn.core.Geo
 import com.simorgh.vpn.core.Json
 import com.simorgh.vpn.core.a
 import com.simorgh.vpn.core.d
+import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.hypot
+import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** The dotted world map: land dots (lat/lon) in four brightness groups, the last one being "city lights". */
+/** Land of the world as a sparse grid of dots (lat/lon); group 3 marks "city lights". */
 object MapData {
     class Dots(val lat: FloatArray, val lon: FloatArray, val group: ByteArray)
 
@@ -73,15 +76,17 @@ object MapData {
                 val runs = (row as? List<*>)?.map { (it as Number).toInt() } ?: continue
                 val la = top - r * step
                 var i = 0
+                if (r % 2 != 0) continue
                 while (i + 1 < runs.size) {
                     for (j in 0 until runs[i + 1]) {
                         val ix = runs[i] + j
+                        if (ix % 2 != 0) continue
                         val lo = -180 + ix * step
                         var lit = 0.0
                         for (c in CITIES) { val d = abs(c.first - la) + abs(c.second - lo) * 0.8; if (d < 3.2) lit = max(lit, 1 - d / 3.2) }
                         val h = hash(ix, r)
                         lat.add(la.toFloat()); lon.add(lo.toFloat())
-                        val g = if (lit > 0 && h < 0.35 + lit * 0.6) 3 else if (h < 0.34f) 0 else if (h < 0.67f) 1 else 2
+                        val g = if (lit > 0.45 && h < 0.5) 3 else if (h < 0.34f) 0 else if (h < 0.67f) 1 else 2
                         group.add(g.toByte())
                     }
                     i += 2
@@ -94,49 +99,48 @@ object MapData {
     }
 }
 
-private class View(val lon: Float, val lat: Float, val k: Float)
+private const val RAD = (Math.PI / 180.0).toFloat()
 
-/** Flat map with a light perspective tilt: rows nearer the bottom are drawn larger. Units are dp; [d] converts to px. */
-private fun project(lat: Float, lon: Float, v: View, w: Float, cy: Float, d: Float): Offset {
-    var dl = lon - v.lon
-    if (dl > 180) dl -= 360
-    if (dl < -180) dl += 360
-    val x = dl * v.k
-    val y = (v.lat - lat) * v.k * 1.28f
-    val s = 1f / max(0.35f, 1f - y * 0.0011f)
-    return Offset(w / 2 + x * s * d, cy + y * s * 0.7f * d)
+/** Orientation of the globe: the point (lat0, lon0) faces the viewer. */
+private class Globe(lat0: Float, lon0: Float, val r: Float, val cx: Float, val cy: Float) {
+    private val sin0 = sin(lat0 * RAD)
+    private val cos0 = cos(lat0 * RAD)
+    private val lon0r = lon0 * RAD
+
+    /** Unit vector of a place in view space: x right, y up, z towards the viewer (z < 0 is the far side). */
+    fun vec(lat: Float, lon: Float): FloatArray {
+        val p = lat * RAD
+        val dl = lon * RAD - lon0r
+        val cp = cos(p)
+        val sp = sin(p)
+        val cd = cos(dl)
+        return floatArrayOf(cp * sin(dl), cos0 * sp - sin0 * cp * cd, sin0 * sp + cos0 * cp * cd)
+    }
+
+    fun screen(v: FloatArray, lift: Float = 1f): Offset = Offset(cx + r * v[0] * lift, cy - r * v[1] * lift)
 }
 
-private class Camera(val view: View, val cy: Float)
-
 /**
- * Chooses zoom and vertical position so that "you", the selected server and its flag pin sit inside
- * the free band of the screen (between the header and the connect button), whatever the screen size.
+ * Places the globe so that "you", the selected server and its flag pin sit inside the free band of
+ * the screen (between the header and the connect button), whatever the screen size.
  */
-private fun camera(w: Float, h: Float, d: Float, lon: Float, lat: Float, span: Float, you: FloatArray, sel: FloatArray?, top: Float, bottom: Float, pinH: Float): Camera {
+private fun globe(w: Float, h: Float, d: Float, lon: Float, lat: Float, you: FloatArray, sel: FloatArray?, top: Float, bottom: Float, pinH: Float): Globe {
     val t = if (top > 0f) top else h * 0.16f
     val b = if (bottom > t + 40 * d) bottom else max(h * 0.5f, t + 40 * d)
-    var k = min(9.5f, max(2.6f, (w / d * 0.56f) / span))
-    var v = View(lon, lat, k)
-    var yYou = project(you[0], you[1], v, w, 0f, d).y
-    var ySel = if (sel != null) project(sel[0], sel[1], v, w, 0f, d).y else yYou
-    val room = (b - t) - pinH - 30 * d
-    val spread = abs(ySel - yYou)
-    if (sel != null && spread > room && room > 20 * d) {
-        // short screen: zoom out until both ends fit
-        k = max(2.2f, k * room / spread)
-        v = View(lon, lat, k)
-        yYou = project(you[0], you[1], v, w, 0f, d).y
-        ySel = project(sel[0], sel[1], v, w, 0f, d).y
-    }
+    val r = min(w * 0.66f, (b - t) * 0.82f)
+    val g0 = Globe(lat, lon, r, w / 2, 0f)
+    val yYou = g0.screen(g0.vec(you[0], you[1])).y
+    val ySel = if (sel != null) g0.screen(g0.vec(sel[0], sel[1])).y else yYou
     val minTop = min(yYou - 14 * d, if (sel != null) ySel - pinH else yYou - 14 * d)
     val maxBottom = max(yYou, ySel) + 16 * d
     var cy = (t + b) / 2 - (minTop + maxBottom) / 2
     if (cy + minTop < t) cy = t - minTop
-    return Camera(v, cy)
+    return Globe(lat, lon, r, w / 2, cy)
 }
 
 /**
+ * A dotted globe that turns to face the route from "you" to the selected server.
+ *
  * @param selected country code of the selected config (gets the flag pin and the arc), or null
  * @param state disconnected | connecting | connected | disconnecting
  * @param others country codes of the other configs, shown as quiet dots
@@ -153,78 +157,78 @@ fun WorldMap(modifier: Modifier, selected: String?, state: String, others: Set<S
     val flag = remember(selected) { Flags.get(ctx, selected) }
     val pins = remember(others, selected) { others.filter { it != selected }.mapNotNull { Geo.position(it) }.map { floatArrayOf(it[0].toFloat(), it[1].toFloat()) } }
 
-    // camera: frame "you" and the selected server
+    // the globe turns so that the middle of the route faces the viewer, seen slightly from above
     val b = sel ?: you
     var dLon = b[1] - you[1]
     if (dLon > 180) dLon -= 360
     if (dLon < -180) dLon += 360
-    val span = max(max(abs(dLon), abs(b[0] - you[0]) * 1.9f), 26f)
-    val spec = tween<Float>(if (animate) 800 else 0)
+    val spec = tween<Float>(if (animate) 900 else 0)
     // these are read only inside the draw blocks, so animation frames redraw without recomposing
     val vLon = animateFloatAsState(you[1] + dLon / 2, spec, label = "lon")
-    val vLat = animateFloatAsState((you[0] + b[0]) / 2 + 3f, spec, label = "lat")
-    val vSpan = animateFloatAsState(span, spec, label = "span")
+    val vLat = animateFloatAsState(((you[0] + b[0]) / 2 + 10f).coerceIn(-60f, 62f), spec, label = "lat")
     val still = remember { mutableFloatStateOf(0.35f) }
     val clock: State<Float> = if (animate) rememberInfiniteTransition(label = "map").animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart), label = "t") else still
 
     Box(modifier) {
-        // land dots: redrawn only while the camera moves
+        // the sphere and its land dots: redrawn only while the globe turns
         Canvas(Modifier.fillMaxSize()) {
             val d = density
             val w = size.width
             val h = size.height
-            val cam = camera(w, h, d, vLon.value, vLat.value, vSpan.value, you, sel, topSafe(), bottomSafe(), 92 * pinScale * d)
-            val v = cam.view
-            val k = v.k
-            val cy = cam.cy
+            val g = globe(w, h, d, vLon.value, vLat.value, you, sel, topSafe(), bottomSafe(), 92 * pinScale * d)
+            val centre = Offset(g.cx, g.cy)
             drawRect(Brush.radialGradient(listOf(c.glowA, Color.Transparent), center = Offset(w * 0.85f, -h * 0.05f), radius = w * 1.1f))
-            drawRect(Brush.radialGradient(listOf(c.glowB, Color.Transparent), center = Offset(0f, 0f), radius = w * 0.9f))
-            val groups = Array(4) { ArrayList<Offset>(1200) }
-            val lonSpan = (w / d / k) * 0.9f + 12f
+            // atmosphere, then the body of the sphere lit from the upper left
+            drawCircle(Brush.radialGradient(0.80f to Color.Transparent, 0.86f to c.primary.copy(alpha = if (c.dark) 0.20f else 0.14f), 1f to Color.Transparent, center = centre, radius = g.r * 1.16f), g.r * 1.16f, centre)
+            val body = if (c.dark) listOf(Color(0xFF1B2247), Color(0xFF111631), Color(0xFF0A0E1C)) else listOf(Color(0xFFFFFFFF), Color(0xFFE9EDFB), Color(0xFFD5DCF6))
+            drawCircle(Brush.radialGradient(body, center = Offset(g.cx - g.r * 0.35f, g.cy - g.r * 0.45f), radius = g.r * 1.5f), g.r, centre)
+            drawCircle(c.primary.copy(alpha = if (c.dark) 0.35f else 0.25f), g.r, centre, style = Stroke(1.2f * d))
+
+            val groups = Array(6) { ArrayList<Offset>(700) }
             for (i in dots.lat.indices) {
-                var dl = dots.lon[i] - v.lon
-                if (dl > 180) dl -= 360
-                if (dl < -180) dl += 360
-                if (abs(dl) > lonSpan) continue
-                val p = project(dots.lat[i], dots.lon[i], v, w, cy, d)
-                if (p.x < -6 || p.x > w + 6 || p.y < -6 || p.y > h + 6) continue
-                groups[dots.group[i].toInt()].add(p)
+                val v = g.vec(dots.lat[i], dots.lon[i])
+                if (v[2] <= 0.04f) continue
+                val p = g.screen(v)
+                if (p.x < -4 || p.x > w + 4 || p.y < -4 || p.y > h + 4) continue
+                // dots near the edge of the sphere are dimmer: that is what makes it read as round
+                val depth = if (v[2] < 0.35f) 0 else if (v[2] < 0.7f) 1 else 2
+                groups[(if (dots.group[i].toInt() == 3) 3 else 0) + depth].add(p)
             }
-            val r = min(3.2f, max(0.9f, k * 0.3f)) * d
-            val base = if (c.dark) Color(0xFF7C8BFF) else Color(0xFF4F5EE8)
-            val lit = if (c.dark) Color(0xFFFFBE5A) else Color(0xFFF58A1F)
-            val top = if (c.dark) 0.9f else 0.7f
-            drawPoints(groups[0], PointMode.Points, base.copy(alpha = top * 0.55f), strokeWidth = r * 2, cap = StrokeCap.Round)
-            drawPoints(groups[1], PointMode.Points, base.copy(alpha = top * 0.75f), strokeWidth = r * 2, cap = StrokeCap.Round)
-            drawPoints(groups[2], PointMode.Points, base.copy(alpha = top * 0.95f), strokeWidth = r * 2, cap = StrokeCap.Round)
-            drawPoints(groups[3], PointMode.Points, lit.copy(alpha = 0.85f), strokeWidth = r * 2, cap = StrokeCap.Round)
+            val dot = min(2.0f, max(1.1f, g.r / d / 190f)) * 2 * d
+            val base = if (c.dark) Color(0xFF8E9BFF) else Color(0xFF4F5EE8)
+            val lit = if (c.dark) Color(0xFFFFC56B) else Color(0xFFF58A1F)
+            val alphas = if (c.dark) floatArrayOf(0.14f, 0.28f, 0.42f) else floatArrayOf(0.16f, 0.30f, 0.46f)
+            for (k in 0..2) {
+                drawPoints(groups[k], PointMode.Points, base.copy(alpha = alphas[k]), strokeWidth = dot * (0.8f + 0.1f * k), cap = StrokeCap.Round)
+                drawPoints(groups[3 + k], PointMode.Points, lit.copy(alpha = alphas[k] * 1.7f), strokeWidth = dot * (0.8f + 0.1f * k), cap = StrokeCap.Round)
+            }
         }
         // markers and the animated arc
         Canvas(Modifier.fillMaxSize()) {
             val d = density
             val w = size.width
             val h = size.height
-            val cam = camera(w, h, d, vLon.value, vLat.value, vSpan.value, you, sel, topSafe(), bottomSafe(), 92 * pinScale * d)
-            val v = cam.view
-            val cy = cam.cy
+            val g = globe(w, h, d, vLon.value, vLat.value, you, sel, topSafe(), bottomSafe(), 92 * pinScale * d)
             val t = clock.value
             val on = state == "connected"
             val busy = state == "connecting" || state == "disconnecting"
             val blue = if (c.dark) Color(0xFF8FA0FF) else Color(0xFF4F5EE8)
             val accent = if (on) c.green else if (busy) c.amber else blue
-            val youPt = project(you[0], you[1], v, w, cy, d)
+            val youV = g.vec(you[0], you[1])
+            val youPt = g.screen(youV)
 
             for (p in pins) {
-                val pt = project(p[0], p[1], v, w, cy, d)
-                if (pt.x < -10 || pt.x > w + 10 || pt.y < -10 || pt.y > h + 10) continue
-                drawCircle(c.green.copy(alpha = 0.18f), 7 * d, pt)
-                drawCircle(c.green.copy(alpha = 0.9f), 3 * d, pt)
+                val v = g.vec(p[0], p[1])
+                if (v[2] <= 0.05f) continue
+                val pt = g.screen(v)
+                drawCircle(c.green.copy(alpha = 0.16f), 6 * d, pt)
+                drawCircle(c.green.copy(alpha = 0.85f), 2.6f * d, pt)
             }
 
             if (sel != null) {
-                val sp = project(sel[0], sel[1], v, w, cy, d)
-                arc(youPt, sp, on, busy, t, blue, c.green, c.amber, c.dark, d)
-                pin(sp, accent, t, flag, c.dark, d * pinScale)
+                val selV = g.vec(sel[0], sel[1])
+                arc(g, youV, selV, on, busy, t, blue, c.green, c.amber, c.dark, d)
+                if (selV[2] > -0.2f) pin(g.screen(selV), accent, t, flag, c.dark, d * pinScale)
             }
 
             // "you": white dot with a soft pulse
@@ -236,29 +240,38 @@ fun WorldMap(modifier: Modifier, selected: String?, state: String, others: Set<S
     }
 }
 
-private fun DrawScope.arc(a: Offset, b: Offset, on: Boolean, busy: Boolean, t: Float, blue: Color, green: Color, amber: Color, dark: Boolean, d: Float) {
-    val dist = hypot(b.x - a.x, b.y - a.y)
-    if (dist < 4 * d) return
-    val m = Offset((a.x + b.x) / 2, (a.y + b.y) / 2 - min(90 * d, dist * 0.42f))
-    // quadratic curve a -> m -> b, written as a cubic
-    val path = Path().apply {
-        moveTo(a.x, a.y)
-        cubicTo(a.x + (m.x - a.x) * 2 / 3, a.y + (m.y - a.y) * 2 / 3, b.x + (m.x - b.x) * 2 / 3, b.y + (m.y - b.y) * 2 / 3, b.x, b.y)
+/** The route as a great-circle arc lifted off the surface, so it reads as a flight path over the globe. */
+private fun DrawScope.arc(g: Globe, a: FloatArray, b: FloatArray, on: Boolean, busy: Boolean, t: Float, blue: Color, green: Color, amber: Color, dark: Boolean, d: Float) {
+    val dot = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).coerceIn(-1f, 1f)
+    val angle = acos(dot)
+    if (angle < 0.01f) return
+    val height = min(0.34f, 0.10f + angle * 0.16f)
+    val sinA = sin(angle)
+    fun at(u: Float): Offset {
+        val ka = sin((1 - u) * angle) / sinA
+        val kb = sin(u * angle) / sinA
+        val v = floatArrayOf(a[0] * ka + b[0] * kb, a[1] * ka + b[1] * kb, a[2] * ka + b[2] * kb)
+        return g.screen(v, 1f + height * sin(PI.toFloat() * u))
     }
+    val steps = 36
+    val path = Path()
+    for (i in 0..steps) {
+        val p = at(i / steps.toFloat())
+        if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+    }
+    val start = at(0f)
+    val end = at(1f)
     if (on) {
-        val brush = Brush.linearGradient(listOf(blue, green), a, b)
-        drawPath(path, green.copy(alpha = 0.18f), style = Stroke(9 * d, cap = StrokeCap.Round))
-        drawPath(path, brush, style = Stroke(2.4f * d, cap = StrokeCap.Round))
+        drawPath(path, green.copy(alpha = 0.16f), style = Stroke(9 * d, cap = StrokeCap.Round))
+        drawPath(path, Brush.linearGradient(listOf(blue, green), start, end), style = Stroke(2.4f * d, cap = StrokeCap.Round))
         for (i in 0 until 2) {
-            val u = (t * 1.1f + i * 0.5f) % 1f
-            val q = 1 - u
-            val p = Offset(q * q * a.x + 2 * q * u * m.x + u * u * b.x, q * q * a.y + 2 * q * u * m.y + u * u * b.y)
+            val p = at((t * 1.1f + i * 0.5f) % 1f)
             drawCircle(green.copy(alpha = 0.35f), 6 * d, p)
             drawCircle(Color.White, 2.6f * d, p)
         }
     } else {
         val phase = if (busy) -t * 96 * d else 0f
-        val color = if (busy) amber else blue.copy(alpha = if (dark) 0.5f else 0.45f)
+        val color = if (busy) amber else blue.copy(alpha = if (dark) 0.55f else 0.5f)
         drawPath(path, color, style = Stroke((if (busy) 2.2f else 1.6f) * d, cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5 * d, 7 * d), phase)))
     }
 }

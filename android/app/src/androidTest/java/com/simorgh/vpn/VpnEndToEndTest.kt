@@ -168,6 +168,31 @@ class VpnEndToEndTest {
             waitFor("latency test finished", 60000) { !App.pingRunning }
             assertTrue("latency test result: ${App.pings[p.id]}", (App.pings[p.id] ?: 0) > 0)
 
+            // A plain (no TLS) VLESS + WebSocket config on a public server, the most common kind of free config:
+            // Xray refuses to dial it directly, so "auto" runs it on sing-box and Xray needs its loopback relay.
+            com.simorgh.vpn.core.XrayConfig.forceRelay = true
+            main { App.setSetting("core", "xray"); App.setSetting("core", "auto") }
+            assertEquals("auto picks sing-box for plain VLESS", "singbox", App.profiles.single().core)
+            assertTrue("marked as unencrypted", App.profiles.single().insecure)
+            main { App.pings.remove(p.id); App.ping(null) }
+            waitFor("latency test (sing-box) finished", 60000) { !App.pingRunning }
+            assertTrue("plain VLESS latency through a temporary sing-box: ${App.pings[p.id]}", (App.pings[p.id] ?: 0) > 0)
+            for (core in listOf("auto", "xray")) {
+                main { App.setSetting("core", core); App.connect(null) }
+                waitFor("[plain/$core] connected", 60000) { App.status.connected || App.status.errorCode != null }
+                assertTrue("[plain/$core] connect: ${App.status}\n" + Logs.tail("core", 12), App.status.connected)
+                assertEquals("[plain/$core] core", if (core == "auto") "singbox" else "xray", SimorghVpnService.core)
+                assertTrue("[plain/$core] traffic", fetch().contains(" 204"))
+                waitFor("[plain/$core] latency shown, not \"failed\"", 30000) { App.status.delay > 0 }
+                main { App.pings.remove(p.id); App.ping(null) }
+                waitFor("[plain/$core] latency test while connected", 60000) { !App.pingRunning }
+                assertTrue("[plain/$core] latency test while connected: ${App.pings[p.id]}", (App.pings[p.id] ?: 0) > 0)
+                main { App.disconnect() }
+                waitFor("[plain/$core] disconnected", 15000) { App.status.state == "disconnected" && SimorghVpnService.state == "idle" }
+            }
+            com.simorgh.vpn.core.XrayConfig.forceRelay = false
+            main { App.setSetting("core", "xray"); App.setSetting("core", "auto") }
+
             // the VPN is started by the system (Always-on VPN): no activity involved
             Logs.add("app", "test: system start")
             ctx.startForegroundService(Intent(ctx, SimorghVpnService::class.java))
@@ -266,7 +291,7 @@ class VpnEndToEndTest {
             val dead = App.profiles.first { it.name == "Amsterdam 01" }
             main { App.select(dead.id) }
             waitFor("switched to the dead server", 60000) { App.status.connected && App.status.profileId == dead.id }
-            waitFor("no reply detected", 60000) { App.status.delay < 0 }
+            waitFor("no reply detected", 90000) { App.status.delay < 0 }
             screenshot("22-server-not-responding")
 
             main { App.disconnect() }
