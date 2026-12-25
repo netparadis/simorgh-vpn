@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Logs.add("app", "activity created")
         Cores.prepareAssets(this)
 
         val loader = WebViewAssetLoader.Builder()
@@ -99,6 +100,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        Logs.add("app", "activity destroyed (finishing=$isFinishing, changingConfig=$isChangingConfigurations)")
         SimorghVpnService.listener = null
         webView.destroy()
         super.onDestroy()

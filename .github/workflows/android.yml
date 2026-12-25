@@ -111,18 +111,18 @@ jobs:
             adb push test-scripts/simorgh-fetch.sh /data/local/tmp/simorgh-fetch.sh
             adb shell sh /data/local/tmp/simorgh-fetch.sh
             adb logcat -c
-            gradle --no-daemon :app:connectedDebugAndroidTest -Pabi=x86_64; echo $? > ../android-test-exit
-            adb logcat -d -s SIMORGH:E | tail -n 200
+            adb install -r -t app/build/outputs/apk/debug/app-debug.apk && adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -r com.simorgh.vpn.test/androidx.test.runner.AndroidJUnitRunner | tee ../android-instrument.txt
+            adb logcat -d -s SIMORGH:E | cut -c1-600 | tail -n 80
             mkdir -p ../android-shots && adb exec-out run-as com.simorgh.vpn tar -cf - -C /data/data/com.simorgh.vpn/files shots > ../android-shots.tar && tar -xf ../android-shots.tar -C ../android-shots --strip-components=1 || true
             ls -la ../android-shots || true
-            exit $(cat ../android-test-exit)
+            grep -q "^OK (" ../android-instrument.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: android-test-output
           path: |
-            android/app/build/reports/androidTests
-            android/app/build/outputs/androidTest-results
+            android-instrument.txt
             android-shots
           if-no-files-found: ignore
       - name: Publish screenshots to the "screenshots-android" branch
@@ -132,7 +132,7 @@ jobs:
         run: |
           [ -d android-shots ] || exit 0
           mkdir -p /tmp/sb && cp android-shots/*.png /tmp/sb/ 2>/dev/null || exit 0
-          cp -r android/app/build/outputs/androidTest-results /tmp/sb/results 2>/dev/null || true
+          cp android-instrument.txt /tmp/sb/ 2>/dev/null || true
           cd /tmp/sb && git init -q -b screenshots-android
           git config user.name 'github-actions[bot]' && git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -A && git commit -q -m "Android screenshots for $GITHUB_SHA"

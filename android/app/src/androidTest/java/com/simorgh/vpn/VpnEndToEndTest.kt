@@ -52,7 +52,8 @@ class VpnEndToEndTest {
             }
             Thread.sleep(400)
         }
-        throw AssertionError("timeout waiting for: $expr")
+        val dbg = eval(sc, "JSON.stringify({ t: typeof window.__t, st: window.__ui && window.__ui.state.status, err: window.__errors, native: JSON.parse(Native.vpnState()) })")
+        throw AssertionError("timeout waiting for: $expr | page state: $dbg")
     }
 
     private fun screenshot(name: String) {
@@ -72,7 +73,7 @@ class VpnEndToEndTest {
 
     private fun dumpLogs(why: String) {
         android.util.Log.e("SIMORGH", "==== $why")
-        for (src in listOf("core", "server", "app")) for (line in Logs.tail(src, 60).split("\n")) android.util.Log.e("SIMORGH", "[$src] $line")
+        for (src in listOf("core", "server", "app")) for (line in Logs.tail(src, 14).split("\n")) android.util.Log.e("SIMORGH", "[$src] $line")
     }
 
     @Test
