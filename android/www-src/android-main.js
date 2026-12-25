@@ -158,7 +158,7 @@ function effectiveSettings() {
 }
 function buildConfig(profile, s, core, ports) {
   if (core === 'xray') return genX.buildXray(profile, s, { mixedPort: ports.mixed, metricsPort: 0, relayPort: ports.relay, listen: '127.0.0.1', dnsHijack: true });
-  return genS.buildSingbox(profile, s, { mixedPort: ports.mixed, clashPort: 0, tun: false, ruleSetDir: info.geoDir + '/rule-sets', serverDomains: [profile.address], listen: '127.0.0.1' });
+  return genS.buildSingbox(profile, s, { mixedPort: ports.mixed, clashPort: 0, tun: false, ruleSetDir: info.geoDir + '/rule-sets', serverDomains: [profile.address], listen: '127.0.0.1', noAutoDetect: true });
 }
 function waitVpn(timeoutMs) { return new Promise((resolve) => { const t = setTimeout(() => resolve({ state: 'timeout' }), timeoutMs); const w = (v) => { if (v.state === 'connected' || v.state === 'error') { clearTimeout(t); resolve(v); } else vpnWaiters.push(w); }; vpnWaiters.push(w); }); }
 let opId = 0; let statTimer = null; let last = { up: 0, down: 0, t: 0, since: 0 };
@@ -282,7 +282,8 @@ async function measure(port, url, timeout) { try { const r = await http(url, { p
 async function realChunk(kind, chunk, s, onResult, signal, depth) {
   const items = chunk.map((p) => ({ profile: p, port: Native.freePort(), relayPort: Native.freePort() }));
   const cfg = kind === 'xray' ? genX.buildXrayBatch(items, s) : genS.buildSingboxBatch(items, s);
-  if (kind !== 'xray') cfg.dns = { servers: [{ tag: 'dns-direct', type: 'udp', server: s.directDns }] };
+  // a non-root process may not open netlink sockets on Android, so sing-box must not watch interfaces
+  if (kind !== 'xray') { cfg.dns = { servers: [{ tag: 'dns-direct', type: 'udp', server: s.directDns }] }; cfg.route.auto_detect_interface = false; }
   const tag = 'test-' + kind + '-' + items[0].port;
   Native.startCore(tag, kind, JSON.stringify(cfg));
   try {

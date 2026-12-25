@@ -229,7 +229,7 @@ function buildSingbox(profile, s, o) {
   cfg.route = {
     rules,
     rule_set: [...used].map((n) => ({ type: 'local', tag: n, format: 'binary', path: path.join(o.ruleSetDir, n + '.srs') })),
-    final: 'proxy', auto_detect_interface: true, default_domain_resolver: 'dns-direct',
+    final: 'proxy', auto_detect_interface: !o.noAutoDetect, default_domain_resolver: 'dns-direct',
   };
   if (!cfg.route.rule_set.length) delete cfg.route.rule_set;
   if (o.tun) cfg.route.find_process = true;
