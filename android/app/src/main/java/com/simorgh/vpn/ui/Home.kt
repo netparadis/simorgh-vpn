@@ -280,12 +280,7 @@ private fun RowScope.SpeedTile(label: String, icon: Int, color: Color, bytesPerS
                 Spacer(Modifier.width(6.dp))
                 Txt(label, size = 12.sp, color = pal.muted, maxLines = 1)
             }
-            // number and unit always read left-to-right, whatever the UI language
-            Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-                Txt(v.value, size = 21.sp, weight = FontWeight.Bold, maxLines = 1, ltr = true)
-                Spacer(Modifier.width(5.dp))
-                Txt(v.unit, size = 11.sp, color = pal.muted, maxLines = 1, ltr = true, modifier = Modifier.padding(bottom = 4.dp))
-            }
+            ValueUnit(v.value, v.unit, 21.sp, 11.sp, modifier = Modifier.fillMaxWidth())
             Sparkline(history, color, Modifier.fillMaxWidth().height(22.dp))
         }
     }

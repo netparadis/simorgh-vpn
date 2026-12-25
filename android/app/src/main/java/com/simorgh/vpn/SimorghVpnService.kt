@@ -78,13 +78,13 @@ class SimorghVpnService : VpnService() {
             }
             ACTION_START -> {
                 val cfg = intent.getStringExtra(EXTRA_CONFIG) ?: return START_NOT_STICKY
-                showNotification(getString(R.string.notif_connecting), "")
+                showNotification(label("connecting"), "")
                 val gen = ++generation
                 Thread { bringUp(cfg, gen) }.start()
             }
             else -> {
                 // started by the system ("Always-on VPN", or after the process was killed): connect the selected config
-                showNotification(getString(R.string.notif_connecting), "")
+                showNotification(label("connecting"), "")
                 App.init(applicationContext)
                 if (state == "idle") App.connectFromSystem()
                 return START_STICKY
@@ -159,7 +159,7 @@ class SimorghVpnService : VpnService() {
             if (gen != generation) return
             since = System.currentTimeMillis()
             state = "connected"
-            showNotification(getString(R.string.notif_connected), cfg.optString("profileName"))
+            showNotification(label("connected"), cfg.optString("profileName"))
             emit(JSONObject().put("state", "connected").put("since", since).put("socksPort", port).put("profileId", profileId).put("core", coreName))
             watch(p, gen)
         } catch (e: Throwable) {
@@ -229,6 +229,16 @@ class SimorghVpnService : VpnService() {
         super.onDestroy()
     }
 
+    /** Notification texts follow the language chosen inside the app. */
+    private fun label(key: String): String {
+        val fa = try { App.lang == "fa" } catch (e: Throwable) { false }
+        return when (key) {
+            "connecting" -> if (fa) "در حال اتصال…" else getString(R.string.notif_connecting)
+            "connected" -> if (fa) "متصل" else getString(R.string.notif_connected)
+            else -> if (fa) "قطع اتصال" else getString(R.string.notif_disconnect)
+        }
+    }
+
     private fun showNotification(title: String, text: String) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
@@ -239,8 +249,8 @@ class SimorghVpnService : VpnService() {
         val stop = PendingIntent.getService(this, 1, Intent(this, SimorghVpnService::class.java).setAction(ACTION_STOP), piFlags)
         @Suppress("DEPRECATION")
         val nb = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
-        nb.setSmallIcon(R.drawable.ic_notif).setContentTitle("Simorgh · $title").setContentText(text).setOngoing(true).setContentIntent(open)
-            .addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, getString(R.string.notif_disconnect), stop).build())
+        nb.setSmallIcon(R.drawable.ic_notif).setContentTitle((if (label("x") == "قطع اتصال") "سیمرغ · " else "Simorgh · ") + title).setContentText(text).setOngoing(true).setContentIntent(open)
+            .addAction(Notification.Action.Builder(null as android.graphics.drawable.Icon?, label("disconnect"), stop).build())
         val n = nb.build()
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)

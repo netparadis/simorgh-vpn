@@ -49,6 +49,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +65,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -74,6 +76,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,6 +108,23 @@ fun Txt(
 @Composable
 fun Ic(id: Int, tint: Color = pal.text2, size: Dp = 20.dp, modifier: Modifier = Modifier) {
     Icon(painter = painterResource(id), contentDescription = null, tint = tint, modifier = modifier.size(size))
+}
+
+/**
+ * A value with its unit ("2.8 Mbps"): always laid out left to right, but placed at the
+ * start of the row in the current layout direction.
+ */
+@Composable
+fun ValueUnit(value: String, unit: String, valueSize: TextUnit, unitSize: TextUnit, color: Color = pal.text, unitColor: Color = pal.muted, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = if (isRtl) Arrangement.End else Arrangement.Start) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Txt(value, size = valueSize, weight = FontWeight.Bold, color = color, maxLines = 1, ltr = true, align = TextAlign.Left)
+                Spacer(Modifier.width(5.dp))
+                Txt(unit, size = unitSize, color = unitColor, maxLines = 1, ltr = true, align = TextAlign.Left, modifier = Modifier.padding(bottom = (valueSize.value * 0.16f).dp))
+            }
+        }
+    }
 }
 
 /** Chevron pointing "forward" in the current layout direction. */

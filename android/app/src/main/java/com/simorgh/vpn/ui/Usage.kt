@@ -70,11 +70,7 @@ fun UsageScreen() {
             val total = Fmt.bytes(rep.total, lang)
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Brush.linearGradient(listOf(Color(0xFF7C6BFF), Color(0xFF4F5EE8)))).padding(18.dp)) {
                 Txt(tr("total_usage"), size = 13.sp, color = Color.White.copy(alpha = 0.8f), maxLines = 1)
-                Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.fillMaxWidth()) {
-                    Txt(total.value, size = 34.sp, weight = FontWeight.Bold, color = Color.White, maxLines = 1, ltr = true)
-                    Spacer(Modifier.width(8.dp))
-                    Txt(total.unit, size = 14.sp, color = Color.White.copy(alpha = 0.85f), maxLines = 1, ltr = true, modifier = Modifier.padding(bottom = 8.dp))
-                }
+                ValueUnit(total.value, total.unit, 34.sp, 14.sp, color = Color.White, unitColor = Color.White.copy(alpha = 0.85f), modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TotalTile(tr("download"), R.drawable.ic_l_arrow_down, Fmt.bytes(rep.down, lang).toString())

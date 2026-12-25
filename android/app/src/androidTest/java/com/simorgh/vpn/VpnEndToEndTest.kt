@@ -98,6 +98,9 @@ class VpnEndToEndTest {
     }
 
     private fun runScenario() {
+        // a slow CI emulator may show "Pixel Launcher isn't responding", which would swallow our taps
+        shell("settings put global hide_error_dialogs 1")
+        shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
         shell("appops set ${ctx.packageName} ACTIVATE_VPN allow")
         Cores.prepareAssets(ctx)
         Cores.awaitAssets()

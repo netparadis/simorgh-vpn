@@ -342,13 +342,9 @@ private object AppIcons {
 private fun AppIcon(pkg: String) {
     val ctx = LocalContext.current
     val icon by produceState(initialValue = AppIcons.peek(pkg), pkg) {
-        if (!AppIcons.has(pkg)) {
-            val bmp = withContext(Dispatchers.IO) {
-                try { ctx.packageManager.getApplicationIcon(pkg).toBitmap(96, 96).asImageBitmap() } catch (e: Throwable) { null }
-            }
-            AppIcons.put(pkg, bmp)
-            value = bmp
-        }
+        value = if (AppIcons.has(pkg)) AppIcons.peek(pkg) else withContext(Dispatchers.IO) {
+            try { ctx.packageManager.getApplicationIcon(pkg).toBitmap(96, 96).asImageBitmap() } catch (e: Throwable) { null }
+        }.also { AppIcons.put(pkg, it) }
     }
     Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(pal.surface2), contentAlignment = Alignment.Center) {
         val bmp = icon
