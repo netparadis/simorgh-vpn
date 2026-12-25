@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -116,7 +117,7 @@ fun Root() {
             }
             ToastHost(bottomOffset = if (page == null) 84.dp else 20.dp)
         }
-        if (Ui.addSheet) AddSheet(onClose = { Ui.addSheet = false })
+        if (Ui.addSheet) key(Ui.addMode) { AddSheet(onClose = { Ui.addSheet = false }) }
         BackHandler(enabled = page != null || Nav.tab != "home") { Nav.back() }
     }
 }

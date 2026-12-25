@@ -121,7 +121,7 @@ fun HomeScreen() {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 AnimatedVisibility(st.errorCode != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { ErrorBanner(st) }
                 // the tunnel is up but nothing comes back through it: tell the user instead of looking "connected"
-                AnimatedVisibility(st.connected && st.delay < 0 && App.speed.totalDown < 2048, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { NoReplyBanner() }
+                AnimatedVisibility(st.connected && st.delay < 0 && st.ip.isEmpty(), enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { NoReplyBanner() }
             }
 
             // ---- power button
@@ -153,9 +153,9 @@ fun HomeScreen() {
                                 Txt(listOf(country, sel.desc).filter { it.isNotEmpty() }.joinToString(" · "), size = 12.sp, color = pal.muted, maxLines = 1)
                             }
                             Spacer(Modifier.width(8.dp))
-                            // while traffic is flowing, a failed latency probe is not shown as "failed"
+                            // a failed latency probe is not shown as "failed" when the exit IP could still be looked up through the tunnel
                             val live = st.connected && st.profileId == sel.id
-                            val ms = if (live && st.delay > 0) st.delay else if (live && st.delay < 0 && App.speed.totalDown >= 2048) null else if (live && st.delay != 0) st.delay else App.pings[sel.id]
+                            val ms = if (live && st.delay > 0) st.delay else if (live && st.delay < 0 && st.ip.isNotEmpty()) null else if (live && st.delay != 0) st.delay else App.pings[sel.id]
                             PingBadge(ms, App.pinging.contains(sel.id) || (st.connected && st.delay == 0 && st.profileId == sel.id))
                             Spacer(Modifier.width(6.dp))
                             Forward()
@@ -221,7 +221,7 @@ private fun ErrorBanner(st: Status) {
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Txt(errorText(st.errorCode ?: ""), size = 13.sp, weight = FontWeight.SemiBold, color = pal.redText)
-            if (st.errorDetail.isNotEmpty()) Txt(st.errorDetail.lines().last().take(160), size = 11.sp, color = pal.muted, maxLines = 2, ltr = true, mono = true)
+            if (st.errorDetail.isNotEmpty()) Txt(st.errorDetail.lines().last().substringAfterLast(" > ").take(160), size = 11.sp, color = pal.muted, maxLines = 2, ltr = true, mono = true)
         }
         Spacer(Modifier.width(8.dp))
         Box(Modifier.clip(RoundedCornerShape(10.dp)).background(pal.surface2).clickable { Nav.open("logs") }.padding(horizontal = 10.dp, vertical = 6.dp)) {

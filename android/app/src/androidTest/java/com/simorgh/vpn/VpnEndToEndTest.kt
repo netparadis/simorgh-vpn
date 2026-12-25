@@ -258,8 +258,8 @@ class VpnEndToEndTest {
             main { Ui.profileSheetMode = "qr" }; screenshot("04c-config-qr")
             main { Ui.profileSheetMode = "edit" }; screenshot("04d-config-edit")
             main { Ui.profileSheet = null; Ui.profileSheetMode = ""; Ui.showAdd() }; screenshot("05-add-sheet")
-            main { Ui.addSheet = false; Ui.showAdd("manual") }; screenshot("05b-add-manual")
-            main { Ui.addSheet = false; Ui.showAdd("sub") }; screenshot("05c-add-subscription")
+            main { Ui.addSheet = false }; Thread.sleep(600); main { Ui.showAdd("manual") }; screenshot("05b-add-manual")
+            main { Ui.addSheet = false }; Thread.sleep(600); main { Ui.showAdd("sub") }; screenshot("05c-add-subscription")
             main { Ui.addSheet = false; Nav.go("subs") }; screenshot("06-subscriptions")
             main { Nav.go("settings") }; screenshot("07-settings")
             main { Nav.open("split"); App.setSetting("splitMode", "exclude") }; Thread.sleep(2500); screenshot("08-split-apps")
@@ -292,6 +292,7 @@ class VpnEndToEndTest {
             main { App.select(dead.id) }
             waitFor("switched to the dead server", 60000) { App.status.connected && App.status.profileId == dead.id }
             waitFor("no reply detected", 90000) { App.status.delay < 0 }
+            assertTrue("no exit address for a dead server", App.status.ip.isEmpty())
             screenshot("22-server-not-responding")
 
             main { App.disconnect() }

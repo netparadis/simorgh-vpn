@@ -9,9 +9,10 @@
 
 ### اندروید
 
-فایل `Simorgh-…-android-arm64-v8a.apk` را از همان بخش **Releases** دانلود و نصب کنید (اندروید ۷ به بالا، پردازنده‌های arm64).
-نسخهٔ اندروید یک برنامهٔ Kotlin است: `VpnService` + کتابخانهٔ hev-socks5-tunnel + هسته‌های Xray و sing-box؛
-رابط کاربری و منطق ساخت کانفیگ با نسخهٔ ویندوز مشترک است. سورس آن در پوشهٔ `android/` و کلید امضا در `android/signing/` قرار دارد.
+فایل `Simorgh-…-android-arm64-v8a.apk` را از بخش **Releases** دانلود و نصب کنید (اندروید ۷ به بالا، پردازنده‌های arm64).
+نسخهٔ اندروید یک برنامهٔ کاملاً بومی است (Kotlin + Jetpack Compose، بدون WebView): `VpnService` + کتابخانهٔ hev-socks5-tunnel + هسته‌های Xray و sing-box.
+منطق خواندن لینک‌ها و ساخت کانفیگ به Kotlin منتقل شده و با خروجی نسخهٔ ویندوز (فایل `test/android-fixtures.js`) مقایسه می‌شود.
+سورس در پوشهٔ `android/` و کلید امضا در `android/signing/` قرار دارد.
 
 ## امکانات
 

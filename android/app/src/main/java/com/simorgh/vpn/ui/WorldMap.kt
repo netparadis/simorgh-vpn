@@ -127,13 +127,15 @@ private class Globe(lat0: Float, lon0: Float, val r: Float, val cx: Float, val c
 private fun globe(w: Float, h: Float, d: Float, lon: Float, lat: Float, you: FloatArray, sel: FloatArray?, top: Float, bottom: Float, pinH: Float): Globe {
     val t = if (top > 0f) top else h * 0.16f
     val b = if (bottom > t + 40 * d) bottom else max(h * 0.5f, t + 40 * d)
-    val r = min(w * 0.66f, (b - t) * 0.82f)
+    // the whole sphere stays in view
+    val r = min(w * 0.45f, (b - t) * 0.5f)
     val g0 = Globe(lat, lon, r, w / 2, 0f)
     val yYou = g0.screen(g0.vec(you[0], you[1])).y
     val ySel = if (sel != null) g0.screen(g0.vec(sel[0], sel[1])).y else yYou
     val minTop = min(yYou - 14 * d, if (sel != null) ySel - pinH else yYou - 14 * d)
     val maxBottom = max(yYou, ySel) + 16 * d
-    var cy = (t + b) / 2 - (minTop + maxBottom) / 2
+    // centre the sphere in the band, then move it down if the flag pin would reach the header
+    var cy = (t + b) / 2
     if (cy + minTop < t) cy = t - minTop
     return Globe(lat, lon, r, w / 2, cy)
 }
