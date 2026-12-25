@@ -25,7 +25,7 @@ async function main() {
   if (!(await nu.waitForPort(SP, { timeout: 10000 }))) throw new Error('server did not start');
   const accepted = () => (slog.match(/ accepted /g) || []).length;
   const profile = parseLink(`vless://${U}@127.0.0.1:${SP}?type=ws&path=%2Fws#local`);
-  const settings = { mode: 'tun', core: 'xray', mixedPort: 0, bypassLan: true, bypassIran: true, blockAds: true, sniffing: true, logLevel: 'info', autoReconnect: false, remoteDns: 'tcp://8.8.4.4', directDns: '8.8.4.4', splitMode: 'off', splitApps: [], tunStack: process.env.TUN_STACK || 'mixed', tunMtu: 9000, strictRoute: true };
+  const settings = { mode: 'tun', core: 'xray', mixedPort: 0, bypassLan: true, bypassIran: true, blockAds: true, sniffing: true, logLevel: 'warning', autoReconnect: false, remoteDns: 'tcp://8.8.4.4', directDns: '8.8.4.4', splitMode: 'off', splitApps: [], tunStack: process.env.TUN_STACK || 'mixed', tunMtu: 9000, strictRoute: true };
   const state = {};
   const engine = new Engine({ coresDir, runDir: path.join(tmp, 'run'), appExeName: '' }, () => settings, { get: (k) => state[k], set: (k, v) => { state[k] = v; } });
   const dump = () => console.log(engine.logs.slice(-10).map((l) => '       ' + l.text).join('\n'));

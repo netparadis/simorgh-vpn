@@ -43,7 +43,7 @@ async function main() {
   }
   const accepted = () => (slog.match(/ accepted /g) || []).length;
   const profile = parseLink(`vless://${U}@127.0.0.1:${SP}?type=ws&path=%2Fws#local`);
-  const settings = { mode: 'proxy', core: 'xray', mixedPort: 0, bypassLan: true, bypassIran: true, blockAds: false, sniffing: true, logLevel: 'info', autoReconnect: false, remoteDns: 'https://1.1.1.1/dns-query', directDns: 'local', killSwitch: false, ksAllowLan: true, splitMode: 'off', splitApps: [], tunStack: 'mixed', tunMtu: 9000, strictRoute: true };
+  const settings = { mode: 'proxy', core: 'xray', mixedPort: 0, bypassLan: true, bypassIran: true, blockAds: false, sniffing: true, logLevel: 'warning', autoReconnect: false, remoteDns: 'https://1.1.1.1/dns-query', directDns: 'local', killSwitch: false, ksAllowLan: true, splitMode: 'off', splitApps: [], tunStack: 'mixed', tunMtu: 9000, strictRoute: true };
   const state = {};
   const engine = new Engine({ coresDir, runDir: path.join(tmp, 'run'), appExeName: '' }, () => settings, { get: (k) => state[k], set: (k, v) => { state[k] = v; } });
   const dump = () => console.log(engine.logs.slice(-14).map((l) => '       ' + l.text).join('\n'));

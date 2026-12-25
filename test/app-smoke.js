@@ -45,6 +45,13 @@ const U = '8f3a1b2c-1111-4222-8333-444455556666';
       if (st !== 204 || !(parseInt(ad.stdout, 10) >= 1)) throw new Error(`TUN mode through the app failed (status ${st}, adapters ${String(ad.stdout).trim()})`);
       console.log('app-smoke: TUN adapter is up and direct traffic flows');
     }
+    // the app itself must report "connected" (not stay in "connecting" or fall back to an error)
+    let state = ''; const t0 = Date.now();
+    while (Date.now() - t0 < 70000) { try { state = JSON.parse(fs.readFileSync(path.join(data, 'config.json'), 'utf8')).state.status; } catch { state = ''; } if (state === 'connected' || state === 'disconnected') break; await nu.sleep(700); }
+    if (state !== 'connected') throw new Error('app status is "' + state + '" instead of "connected"');
+    await nu.sleep(3000);
+    state = JSON.parse(fs.readFileSync(path.join(data, 'config.json'), 'utf8')).state.status;
+    if (state !== 'connected') throw new Error('app did not stay connected (status "' + state + '")');
     const saved = JSON.parse(fs.readFileSync(path.join(data, 'config.json'), 'utf8'));
     if (!Array.isArray(saved.state.pids) || !saved.state.pids.length) throw new Error('portable data folder was not used');
     console.log('app-smoke: ok (auto-connect + proxy through the real app, data kept in ' + data + ')');

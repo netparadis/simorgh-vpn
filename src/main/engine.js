@@ -84,12 +84,17 @@ class Engine extends EventEmitter {
     for (const k of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) delete env[k];
     const child = cp.spawn(this.exe(name), args, { cwd: this.ctx.coresDir, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const rec = { kind, role, child, exited: false, started: false, tail: [] };
+    // sing-box runs at info level for start-up detection; show only what the user asked for
+    const RANK = { TRACE: 0, DEBUG: 1, INFO: 2, WARN: 3, ERROR: 4, FATAL: 5, PANIC: 5 };
+    const want = { debug: 1, info: 2, warning: 3, error: 4, none: 4 }[this.getSettings().logLevel || 'warning'] || 3;
     const onData = (buf) => {
       for (const line of String(buf).split(/\r?\n/)) {
         if (!line.trim()) continue;
-        rec.tail.push(line); if (rec.tail.length > 30) rec.tail.shift();
         if (/sing-box started|Xray .* started/.test(line)) rec.started = true;
-        this.log(name, line);
+        let rank = 3;
+        if (kind !== 'xray') { const m = /\b(TRACE|DEBUG|INFO|WARN|ERROR|FATAL|PANIC)\b/.exec(line.replace(/\x1b\[[0-9;]*m/g, '').slice(0, 60)); if (m) rank = RANK[m[1]]; }
+        if (rank >= 3) { rec.tail.push(line.replace(/\x1b\[[0-9;]*m/g, '')); if (rec.tail.length > 30) rec.tail.shift(); }
+        if (rank >= want) this.log(name, line);
       }
     };
     child.stdout.on('data', onData); child.stderr.on('data', onData);
@@ -183,7 +188,7 @@ class Engine extends EventEmitter {
       // from a crash, an unsupported MTU/stack). Retry with a fresh adapter and safe options.
       const rnd = () => crypto.randomBytes(2).toString('hex');
       const variants = tun
-        ? [{ tunName: TUN_NAME, tunMtu: s.tunMtu || 9000, tunStack: process.env.SIMORGH_TEST_TUN_FAIL ? 'broken' : (s.tunStack || 'mixed') }, { tunName: TUN_NAME + '-' + rnd(), tunMtu: 1500, tunStack: 'gvisor' }, { tunName: TUN_NAME + '-' + rnd(), tunMtu: 1500, tunStack: 'gvisor' }]
+        ? [{ tunName: TUN_NAME, tunMtu: s.tunMtu || 9000, tunStack: process.env.SIMORGH_TEST_TUN_FAIL ? 'broken' : (s.tunStack || 'mixed') }, { tunName: 'simorgh-' + rnd(), tunMtu: 1500, tunStack: 'gvisor' }, { tunName: 'simorgh-' + rnd(), tunMtu: 1500, tunStack: 'gvisor' }]
         : [{}];
       // never reuse an address that some other adapter (another VPN, a ghost device) already owns
       let usedAddrs = []; const triedAddrs = [];
@@ -251,20 +256,20 @@ class Engine extends EventEmitter {
       const directProcesses = [...this.coreNames(), this.ctx.appExeName].filter(Boolean);
       const serverDomains = [profile.address];
       const common = { ruleSetDir: path.join(this.ctx.coresDir, 'rule-sets'), directProcesses, serverDomains, tunName: this.tunName || TUN_NAME, tunAddr4: variant.tunAddr4, tunAddr6: variant.tunAddr6 };
-      let mainRec; let tunRec = null;
+      let mainRec; let tunRec = null; let tunApiPort = 0;
       if (pick.core === 'xray') {
         const cfg = genX.buildXray(profile, s, { mixedPort, metricsPort: apiPort, relayPort });
         mainRec = this.spawnCore('xray', cfg);
         if (tun) {
           const c2 = genS.buildSingbox(null, s, Object.assign({ tun: true, chainSocksPort: mixedPort, clashPort: clash2 }, common));
           c2.__role = 'tun';
-          tunRec = this.spawnCore('singbox', c2);
+          tunRec = this.spawnCore('singbox', c2); tunApiPort = clash2;
         }
         this.statsSrc = { type: 'xray', port: apiPort };
       } else {
         const cfg = genS.buildSingbox(profile, s, Object.assign({ mixedPort, clashPort: apiPort, tun }, common));
         mainRec = this.spawnCore('singbox', cfg);
-        if (tun) tunRec = mainRec;
+        if (tun) { tunRec = mainRec; tunApiPort = apiPort; }
         this.statsSrc = { type: 'singbox', port: apiPort };
       }
       const dead = () => mainRec.exited || (tunRec && tunRec.exited) || my !== this.opId;
@@ -272,8 +277,12 @@ class Engine extends EventEmitter {
       if (my !== this.opId) return -1;
       if (!up) { const rec = mainRec.exited ? mainRec : (tunRec && tunRec.exited ? tunRec : mainRec); const e = new Error('core failed to start'); e.code = (tunRec && tunRec.exited) ? 'TUN_FAILED' : 'START_FAILED'; e.detail = rec.tail.slice(-5).join('\n'); throw e; }
       if (tunRec) {
-        const end = Date.now() + 45000;
-        while (!tunRec.started && !tunRec.exited && Date.now() < end) await nu.sleep(150);
+        const end = Date.now() + 45000; const t0 = Date.now();
+        while (!tunRec.started && !tunRec.exited && Date.now() < end) {
+          await nu.sleep(150);
+          // safety net: a live process that already serves its API after a while is up, whatever it logged
+          if (Date.now() - t0 > 15000 && tunApiPort && await nu.canConnect(tunApiPort)) { tunRec.started = true; this.log('app', 'TUN considered started (API reachable)'); }
+        }
         if (!tunRec.started) { const e = new Error('TUN failed to start'); e.code = 'TUN_FAILED'; e.detail = tunRec.tail.slice(-5).join('\n'); throw e; }
       }
     return mixedPort;

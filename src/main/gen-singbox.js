@@ -148,7 +148,9 @@ function isIp(h) { return /^[\d.]+$/.test(h) || String(h).includes(':'); }
  */
 function buildSingbox(profile, s, o) {
   const chain = !!o.chainSocksPort;
-  const lvl = { warning: 'warn', none: 'panic' }[s.logLevel] || s.logLevel || 'warn';
+  // sing-box always logs at "info" (or finer) so the app can see its "started" line;
+  // the engine hides lines below the level the user chose.
+  const lvl = ['debug', 'trace'].includes(s.logLevel) ? s.logLevel : 'info';
   const cfg = { log: { level: lvl, timestamp: true }, dns: {}, inbounds: [], outbounds: [], route: {} };
   const haveSet = (n) => o.ruleSetDir && fs.existsSync(path.join(o.ruleSetDir, n + '.srs'));
   const used = new Set();
