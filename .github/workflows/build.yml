@@ -133,10 +133,8 @@ jobs:
         run: |
           $tag = "v$env:VERSION"
           $zip = "Paradis-$env:VERSION-win-x64-portable.zip"
+          # the Android workflow publishes to the same release: whoever comes first creates it
           gh release view $tag 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $zip --clobber
-          } else {
-            gh release create $tag $zip --title "Paradis $env:VERSION" --notes-file extras/RELEASE-NOTES.md --target $env:GITHUB_SHA
-          }
-          exit 0
+          if ($LASTEXITCODE -ne 0) { gh release create $tag --title "Paradis $env:VERSION" --notes-file extras/RELEASE-NOTES.md --target $env:GITHUB_SHA 2>$null | Out-Null }
+          gh release upload $tag $zip --clobber
+          if ($LASTEXITCODE -ne 0) { Start-Sleep -Seconds 20; gh release upload $tag $zip --clobber; if ($LASTEXITCODE -ne 0) { exit 1 } }

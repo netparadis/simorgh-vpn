@@ -148,4 +148,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v$VERSION"; APK="Paradis-$VERSION-android-arm64-v8a.apk"
-          if gh release view "$TAG" >/dev/null 2>&1; then gh release upload "$TAG" "$APK" --clobber; else gh release create "$TAG" "$APK" --title "Paradis $VERSION" --notes-file extras/RELEASE-NOTES.md --target "$GITHUB_SHA"; fi
+          # the Windows workflow publishes to the same release: whoever comes first creates it
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Paradis $VERSION" --notes-file extras/RELEASE-NOTES.md --target "$GITHUB_SHA" >/dev/null 2>&1 || true
+          gh release upload "$TAG" "$APK" --clobber || { sleep 20; gh release upload "$TAG" "$APK" --clobber; }
