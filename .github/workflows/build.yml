@@ -6,7 +6,9 @@ on:
     paths-ignore:
       - 'android/**'
       - '.github/workflows/android.yml'
-      - 'test/android-main.test.js'
+      - 'test/android-fixtures.js'
+      - 'scripts/build-android-*'
+      - 'extras/RELEASE-NOTES-ANDROID.md'
   workflow_dispatch:
 
 permissions:

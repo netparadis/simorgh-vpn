@@ -1,147 +1,142 @@
 package com.simorgh.vpn
 
 import android.Manifest
-import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.webkit.WebViewAssetLoader
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.lifecycleScope
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
-import org.json.JSONObject
+import com.simorgh.vpn.core.Fmt
+import com.simorgh.vpn.core.s
+import com.simorgh.vpn.ui.Nav
+import com.simorgh.vpn.ui.Root
+import com.simorgh.vpn.ui.Strings
+import com.simorgh.vpn.ui.Toasts
+import com.simorgh.vpn.ui.Ui
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 
-/** Hosts the shared web UI and wires it to the native side. */
+/** The only screen host: a Jetpack Compose UI drawn edge to edge. */
 class MainActivity : ComponentActivity() {
-
-    lateinit var webView: WebView
-        private set
-    @Volatile var pageReady = false
-        private set
-
-    private var pendingVpnConfig: String? = null
-    private var pendingScanId = 0
+    private var consent: CompletableDeferred<Boolean>? = null
 
     private val vpnConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        val cfg = pendingVpnConfig
-        pendingVpnConfig = null
-        if (res.resultCode == RESULT_OK && cfg != null) SimorghVpnService.start(this, cfg)
-        else event("vpn", JSONObject().put("state", "error").put("code", "VPN_DENIED").put("detail", "").toString())
+        consent?.complete(res.resultCode == RESULT_OK)
+        consent = null
     }
 
     private val qrScanner = registerForActivityResult(ScanContract()) { res ->
-        val id = pendingScanId
-        pendingScanId = 0
-        if (id != 0) {
-            val text = res.contents
-            callback(id, if (text == null) JSONObject().put("canceled", true).toString() else JSONObject().put("text", text).toString())
-        }
+        val text = res.contents
+        if (text != null) importExternal(text)
     }
 
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
-    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        Logs.add("app", "activity created")
-        Cores.prepareAssets(this)
-
-        val loader = WebViewAssetLoader.Builder()
-            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
-            .build()
-        webView = WebView(this)
-        webView.setBackgroundColor(Color.parseColor("#0a0e1c"))
-        webView.settings.javaScriptEnabled = true
-        webView.settings.domStorageEnabled = true
-        webView.settings.allowFileAccess = false
-        webView.settings.textZoom = 100
-        webView.overScrollMode = WebView.OVER_SCROLL_NEVER
-        webView.isVerticalScrollBarEnabled = false
-        webView.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                loader.shouldInterceptRequest(request.url)
-
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                request.url.host != "appassets.androidplatform.net"
-
-            override fun onPageFinished(view: WebView, url: String) {
-                pageReady = true
+        App.init(this)
+        App.vpnPermission = { askVpn() }
+        Ui.scanQr = {
+            try {
+                qrScanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(true).setPrompt(""))
+            } catch (e: Exception) {
+                Logs.add("app", "scanner: $e")
             }
         }
-        webView.addJavascriptInterface(NativeBridge(this), "Native")
-        setContentView(webView)
-
-        SimorghVpnService.listener = { json -> event("vpn", json) }
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                webView.evaluateJavascript("(window.__back && window.__back()) ? 1 : 0") { r ->
-                    if (r != "1") moveTaskToBack(true)
-                }
+        Ui.share = { title, text ->
+            try {
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text), title))
+            } catch (_: Exception) {
             }
-        })
-        webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
+        }
+        Ui.openUrl = { url -> try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { } }
+        Ui.openVpnSettings = { try { startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) } catch (_: Exception) { } }
+
+        setContent {
+            val dark = App.settings.s("theme") != "light"
+            // system bar icons follow the app theme; the bars themselves stay transparent
+            LaunchedEffect(dark) {
+                val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                enableEdgeToEdge(style, style)
+            }
+            Root()
+        }
 
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             try { notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS) } catch (_: Exception) { }
         }
+        if (savedInstanceState == null) handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** Links shared to the app from another app ("Share" → Simorgh) or opened as vless:// etc. */
+    private fun handleIntent(intent: Intent?) {
+        if (intent == null) return
+        val text = when (intent.action) {
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+            Intent.ACTION_VIEW -> intent.dataString
+            else -> null
+        }
+        if (!text.isNullOrBlank()) importExternal(text)
+    }
+
+    private fun importExternal(text: String) {
+        lifecycleScope.launch {
+            val lang = App.lang
+            val r = App.importText(text)
+            when {
+                r.subscriptionUrl != null -> { Ui.addUrl = r.subscriptionUrl; Ui.showAdd("sub") }
+                r.added > 0 -> { Toasts.show(Strings.get("imported", lang).replace("{n}", Fmt.int(r.added.toLong(), lang)), "ok"); Nav.go("locations") }
+                r.dup > 0 -> Toasts.show(Strings.get("import_dup", lang), "info")
+                else -> Toasts.show(Strings.get("err_no_config_found", lang), "error")
+            }
+        }
+    }
+
+    private suspend fun askVpn(): Boolean {
+        val intent = try { VpnService.prepare(this) } catch (e: Exception) { null } ?: return true
+        val d = CompletableDeferred<Boolean>()
+        consent = d
+        try {
+            vpnConsent.launch(intent)
+        } catch (e: Exception) {
+            consent = null
+            return false
+        }
+        return d.await()
     }
 
     override fun onResume() {
         super.onResume()
-        if (pageReady) event("resume", "{}")
+        App.onUiVisible()
+    }
+
+    override fun onPause() {
+        App.onUiHidden()
+        super.onPause()
     }
 
     override fun onDestroy() {
-        Logs.add("app", "activity destroyed (finishing=$isFinishing, changingConfig=$isChangingConfigurations)")
-        SimorghVpnService.listener = null
-        webView.destroy()
+        consent?.complete(false)
+        consent = null
+        if (isFinishing) { App.vpnPermission = null; Ui.scanQr = null; Ui.share = null; Ui.openUrl = null; Ui.openVpnSettings = null }
         super.onDestroy()
-    }
-
-    /** Called by the bridge: asks for VPN consent when needed, then starts the service. */
-    fun requestVpn(config: String) {
-        val intent = try { VpnService.prepare(this) } catch (e: Exception) { null }
-        if (intent == null) {
-            SimorghVpnService.start(this, config)
-        } else {
-            pendingVpnConfig = config
-            try {
-                vpnConsent.launch(intent)
-            } catch (e: Exception) {
-                pendingVpnConfig = null
-                event("vpn", JSONObject().put("state", "error").put("code", "VPN_DENIED").put("detail", e.toString()).toString())
-            }
-        }
-    }
-
-    fun scanQr(id: Int) {
-        pendingScanId = id
-        try {
-            qrScanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(true).setPrompt(""))
-        } catch (e: Exception) {
-            pendingScanId = 0
-            callback(id, JSONObject().put("canceled", true).toString())
-        }
-    }
-
-    fun callback(id: Int, json: String) = js("window.__nativeCb && window.__nativeCb($id, ${JSONObject.quote(json)})")
-
-    fun event(type: String, json: String) = js("window.__nativeEvent && window.__nativeEvent(${JSONObject.quote(type)}, ${JSONObject.quote(json)})")
-
-    private fun js(code: String) {
-        runOnUiThread {
-            try {
-                webView.evaluateJavascript(code, null)
-            } catch (_: Throwable) {
-            }
-        }
     }
 }

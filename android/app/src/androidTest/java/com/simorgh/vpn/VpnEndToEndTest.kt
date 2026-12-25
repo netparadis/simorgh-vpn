@@ -1,24 +1,27 @@
 package com.simorgh.vpn
 
+import android.content.Intent
 import android.os.ParcelFileDescriptor
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import org.json.JSONObject
+import com.simorgh.vpn.core.XrayConfig
+import com.simorgh.vpn.ui.Nav
+import com.simorgh.vpn.ui.Ui
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.FileOutputStream
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
- * Drives the real app on an emulator: imports a config through the UI layer, connects the
- * VPN with each core and checks that another app's (the shell's) traffic and DNS really
- * travel through the tunnel to a local Xray server.
+ * Drives the real app on an emulator: taps the power button, connects the VPN with each
+ * core and checks that another app's (the shell's) traffic and DNS really travel through
+ * the tunnel to a local Xray server. Then walks through every screen and saves screenshots.
  */
 @RunWith(AndroidJUnit4::class)
 class VpnEndToEndTest {
@@ -32,32 +35,21 @@ class VpnEndToEndTest {
         return ParcelFileDescriptor.AutoCloseInputStream(pfd).bufferedReader().use { it.readText() }
     }
 
-    private fun eval(sc: ActivityScenario<MainActivity>, js: String): String {
-        val latch = CountDownLatch(1)
-        var out = ""
-        sc.onActivity { a -> a.webView.evaluateJavascript(js) { r -> out = r ?: ""; latch.countDown() } }
-        latch.await(15, TimeUnit.SECONDS)
-        return out
-    }
+    private fun main(block: () -> Unit) = inst.runOnMainSync(block)
 
-    /** Runs an async channel call in the page and returns its JSON result. */
-    private fun invoke(sc: ActivityScenario<MainActivity>, expr: String, timeoutSec: Int = 70): JSONObject {
-        eval(sc, "window.__t = null; ($expr).then(function (r) { window.__t = JSON.stringify(r === undefined ? null : r); }, function (e) { window.__t = JSON.stringify({ error: String(e && e.message || e) }); }); 1")
-        val end = System.currentTimeMillis() + timeoutSec * 1000L
+    private fun waitFor(what: String, timeoutMs: Long, cond: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
-            val r = eval(sc, "window.__t")
-            if (r != "null" && r.isNotEmpty()) {
-                val text = org.json.JSONTokener(r).nextValue() as String
-                return if (text.startsWith("{")) JSONObject(text) else JSONObject().put("value", text)
-            }
-            Thread.sleep(400)
+            if (cond()) return
+            Thread.sleep(200)
         }
-        val dbg = eval(sc, "JSON.stringify({ t: typeof window.__t, st: window.__ui && window.__ui.state.status, err: window.__errors, native: JSON.parse(Native.vpnState()) })")
-        throw AssertionError("timeout waiting for: $expr | page state: $dbg")
+        throw AssertionError("timeout waiting for: $what | status=${App.status} service=${SimorghVpnService.state}")
     }
 
     private fun screenshot(name: String) {
         try {
+            inst.waitForIdleSync()
+            Thread.sleep(900)
             val bmp = inst.uiAutomation.takeScreenshot() ?: return
             val dir = File(ctx.filesDir, "shots").apply { mkdirs() }
             FileOutputStream(File(dir, "$name.png")).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
@@ -65,10 +57,29 @@ class VpnEndToEndTest {
         }
     }
 
+    private fun tapPower() {
+        inst.waitForIdleSync()
+        val b = Ui.powerBounds
+        assertTrue("power button is on screen: $b", b.width > 20 && b.height > 20)
+        shell("input tap ${b.center.x.toInt()} ${b.center.y.toInt()}")
+    }
+
+    private fun fetch(): String {
+        var out = ""
+        for (i in 0 until 4) {
+            out = shell("sh /data/local/tmp/simorgh-fetch.sh")
+            if (out.contains(" 204")) break
+            Thread.sleep(1500)
+        }
+        return out
+    }
+
     @After
     fun cleanup() {
-        SimorghVpnService.stop(ctx)
+        SimorghVpnService.stop(ctx, true)
         Cores.stop("server")
+        shell("wm size reset")
+        shell("wm density reset")
     }
 
     private fun dumpLogs(why: String) {
@@ -89,6 +100,8 @@ class VpnEndToEndTest {
 
     private fun runScenario() {
         shell("appops set ${ctx.packageName} ACTIVATE_VPN allow")
+        // the test server listens on loopback; dial it through the relay exactly as a public plain-VLESS server would be
+        XrayConfig.forceRelay = false
         Cores.prepareAssets(ctx)
         Cores.awaitAssets()
         assertTrue("geo assets extracted", File(Cores.geoDir(ctx), "geoip.dat").length() > 1000)
@@ -102,65 +115,104 @@ class VpnEndToEndTest {
         val before = shell("sh /data/local/tmp/simorgh-fetch.sh")
         assertTrue("emulator has internet without VPN: $before", before.contains(" 204"))
 
-        ActivityScenario.launch(MainActivity::class.java).use { sc ->
-            val end = System.currentTimeMillis() + 40000
-            while (System.currentTimeMillis() < end && eval(sc, "typeof window.api === 'object' && !!document.querySelector('#power') ? 1 : 0") != "1") Thread.sleep(500)
-            assertEquals("UI loaded", "1", eval(sc, "typeof window.api === 'object' && !!document.querySelector('#power') ? 1 : 0"))
-            assertEquals("no script errors", "0", eval(sc, "(window.__errors || []).length"))
-            Thread.sleep(1500)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            waitFor("first frame", 30000) { Ui.powerBounds.width > 20 }
+            main { App.resetData(); App.resetUsage(); App.setSettings(mapOf("language" to "fa", "theme" to "dark", "reduceMotion" to false, "bypassLan" to true, "bypassIran" to true, "logLevel" to "warning", "splitMode" to "off")) }
             screenshot("01-home-empty")
 
             val link = "vless://$uuid@127.0.0.1:$serverPort?type=ws&path=%2Fws#%F0%9F%87%A9%F0%9F%87%AA%20Emulator%20Test"
-            invoke(sc, "window.api.invoke('data:reset')")
-            val imp = invoke(sc, "window.api.invoke('import:text', ${JSONObject.quote(link)})")
-            assertEquals("config imported: $imp", 1, imp.optInt("added"))
-            val st = invoke(sc, "window.api.invoke('state:get')")
-            assertEquals("android", st.getString("platform"))
-            assertEquals("DE", st.getJSONArray("profiles").getJSONObject(0).getString("country"))
-            invoke(sc, "window.api.invoke('settings:set', { bypassLan: true, bypassIran: true, logLevel: 'warning' })")
+            val imp = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.importText("some text $link\nvmess://broken") }
+            assertEquals("config imported", 1, imp.added)
+            val p = App.profiles.single()
+            assertEquals("DE", p.country)
+            assertEquals("Emulator Test", p.name)
+            assertEquals("VLESS · WS", p.desc)
+            assertEquals("selected automatically", p.id, App.selectedId)
+            screenshot("02-home-ready")
 
             for (core in listOf("xray", "singbox")) {
-                invoke(sc, "window.api.invoke('settings:set', { core: '$core' })")
+                main { App.setSetting("core", core) }
                 val accepted0 = Regex(" accepted ").findAll(Logs.tail("server", 800)).count()
-                val r = invoke(sc, "window.api.invoke('conn:connect')")
-                assertTrue("[$core] connect: $r\n" + Logs.tail("core", 12), r.optBoolean("ok"))
+                // a real touch on the power button
+                tapPower()
+                waitFor("[$core] connecting or connected after the tap", 8000) { App.status.state != "disconnected" || App.status.errorCode != null }
+                waitFor("[$core] connected", 60000) { App.status.connected || App.status.errorCode != null }
+                assertTrue("[$core] connect: ${App.status}\n" + Logs.tail("core", 12), App.status.connected)
                 assertEquals("[$core] service state", "connected", SimorghVpnService.state)
                 assertEquals("[$core] core in use", core, SimorghVpnService.core)
+                assertEquals("[$core] status core", core, App.status.core)
                 Thread.sleep(1500)
-                var out = ""
-                for (i in 0 until 4) {
-                    out = shell("sh /data/local/tmp/simorgh-fetch.sh")
-                    if (out.contains(" 204")) break
-                    Thread.sleep(1500)
-                }
+                val out = fetch()
                 assertTrue("[$core] other apps reach the internet through the VPN (with DNS): '$out'\n" + Logs.tail("core", 12), out.contains(" 204"))
                 Thread.sleep(800)
                 val accepted1 = Regex(" accepted ").findAll(Logs.tail("server", 800)).count()
                 assertTrue("[$core] traffic passed through the proxy server ($accepted0 -> $accepted1)", accepted1 > accepted0)
-                val vs = JSONObject(SimorghVpnService.stateJson())
-                assertTrue("[$core] tunnel counters move: $vs", vs.getLong("up") > 0 && vs.getLong("down") > 0)
-                Thread.sleep(2500)
-                val status = JSONObject(org.json.JSONTokener(eval(sc, "JSON.stringify(window.__ui.state.status)")).nextValue() as String)
-                assertEquals("[$core] UI shows connected", "connected", status.getString("state"))
-                assertTrue("[$core] delay measured through the tunnel: $status", status.optInt("delay") > 0)
-                screenshot("02-connected-$core")
-                val d = invoke(sc, "window.api.invoke('conn:disconnect')")
-                assertTrue("[$core] disconnect", d.optBoolean("ok"))
-                Thread.sleep(1200)
-                assertEquals("[$core] service stopped", "idle", SimorghVpnService.state)
+                val t = SimorghVpnService.traffic()
+                assertTrue("[$core] tunnel counters move: ${t.toList()}", t[0] > 0 && t[1] > 0)
+                waitFor("[$core] latency measured through the tunnel", 25000) { App.status.delay > 0 }
+                waitFor("[$core] traffic shown on the home screen", 8000) { App.speed.totalDown > 0 }
+                assertEquals("[$core] flag stays on the config's country", "DE", App.selected?.country)
+                screenshot("03-connected-$core")
+                tapPower()
+                waitFor("[$core] disconnected", 15000) { App.status.state == "disconnected" && SimorghVpnService.state == "idle" }
                 val after = shell("sh /data/local/tmp/simorgh-fetch.sh")
                 assertTrue("[$core] network restored after disconnect: $after", after.contains(" 204"))
             }
 
-            val usage = invoke(sc, "window.api.invoke('usage:get')")
-            assertTrue("usage recorded: $usage", usage.getJSONObject("days").length() > 0)
-            val ping = invoke(sc, "window.api.invoke('ping:run', null).then(function () { return window.api.invoke('state:get'); })", 60)
-            assertTrue("latency test through a temporary core: " + ping.getJSONArray("profiles"), ping.getJSONArray("profiles").getJSONObject(0).optInt("ping") > 0)
-            eval(sc, "window.__ui.go('locations')"); Thread.sleep(1200); screenshot("03-locations")
-            eval(sc, "window.__ui.go('usage')"); Thread.sleep(1200); screenshot("04-usage")
-            eval(sc, "window.__ui.go('settings')"); Thread.sleep(1200); screenshot("05-settings")
-            eval(sc, "window.__ui.openSub('split')"); Thread.sleep(2500); screenshot("06-split-apps")
-            assertEquals("no script errors at the end: " + eval(sc, "JSON.stringify(window.__errors || [])"), "0", eval(sc, "(window.__errors || []).length"))
+            // history
+            val rep = App.usage.report("today", App.usageNames())
+            assertTrue("usage recorded: ${rep.total}", rep.total > 0 && rep.items.isNotEmpty() && rep.items[0].sessions >= 2)
+
+            // latency test through a temporary core
+            main { App.setSetting("core", "auto"); App.ping(null) }
+            waitFor("latency test finished", 60000) { !App.pingRunning }
+            assertTrue("latency test result: ${App.pings[p.id]}", (App.pings[p.id] ?: 0) > 0)
+
+            // the VPN is started by the system (Always-on VPN): no activity involved
+            ctx.startForegroundService(Intent(ctx, SimorghVpnService::class.java))
+            waitFor("connected from a system start", 60000) { App.status.connected || App.status.errorCode != null }
+            assertTrue("system start: ${App.status}", App.status.connected)
+            assertTrue("traffic after a system start", fetch().contains(" 204"))
+
+            // changing a routing setting while connected reconnects by itself
+            val since = App.status.since
+            main { App.setSetting("blockQuic", true) }
+            waitFor("reconnected after a settings change", 60000) { App.status.connected && App.status.since != since }
+            main { App.setSetting("blockQuic", false) }
+            Thread.sleep(1500)
+            waitFor("stable again", 60000) { App.status.connected && App.status.delay != 0 }
+
+            // ---- every screen, while connected
+            main { Nav.go("locations") }; screenshot("04-locations")
+            main { Ui.showAdd() }; screenshot("05-add-sheet")
+            main { Ui.addSheet = false; Nav.go("subs") }; screenshot("06-subscriptions-empty")
+            main { Nav.go("settings") }; screenshot("07-settings")
+            main { Nav.open("split"); App.setSetting("splitMode", "exclude") }; Thread.sleep(2500); screenshot("08-split-apps")
+            main { App.setSetting("splitMode", "off"); Nav.back(); Nav.open("routing") }; screenshot("09-routing")
+            main { Nav.back(); Nav.open("advanced") }; screenshot("10-advanced")
+            main { Nav.back(); Nav.open("dns") }; screenshot("11-dns")
+            main { Nav.back(); Nav.open("usage") }; screenshot("12-usage")
+            main { Nav.back(); Nav.open("logs") }; screenshot("13-logs")
+            main { Nav.back(); Nav.open("about") }; screenshot("14-about")
+            waitFor("still connected after the walk-through", 60000) { App.status.connected }
+            main { Nav.go("home"); App.setSetting("theme", "light") }; screenshot("15-home-light")
+            main { App.setSetting("language", "en") }; screenshot("16-home-light-english")
+            main { Nav.go("settings") }; screenshot("17-settings-english")
+            main { Nav.go("locations") }; screenshot("18-locations-english")
+            main { App.setSettings(mapOf("theme" to "dark", "language" to "fa")); Nav.go("home") }
+
+            // a small phone (360 x 640 dp): nothing may overlap or fall off the screen
+            shell("wm size 720x1280"); shell("wm density 320")
+            Thread.sleep(2500)
+            screenshot("19-small-phone-home")
+            main { Nav.go("locations") }; screenshot("20-small-phone-locations")
+            main { Nav.go("home") }
+            shell("wm size reset"); shell("wm density reset")
+            Thread.sleep(2000)
+
+            main { App.disconnect() }
+            waitFor("disconnected at the end", 15000) { App.status.state == "disconnected" && SimorghVpnService.state == "idle" }
+            assertNotNull(App.selected)
         }
     }
 }

@@ -7,7 +7,7 @@ on:
       - 'android/**'
       - 'src/**'
       - 'scripts/**'
-      - 'test/android-main.test.js'
+      - 'test/android-fixtures.js'
       - '.github/workflows/android.yml'
   workflow_dispatch:
 
@@ -41,11 +41,10 @@ jobs:
         run: node scripts/fetch-cores.js
       - name: Unit tests
         run: node test/unit.js
-      - name: Android logic bundle test (real cores, fake native bridge)
-        run: node test/android-main.test.js
-      - name: Web bundle + geo assets
+      - name: Reference fixtures for the Kotlin logic (from the JavaScript implementation)
+        run: node test/android-fixtures.js
+      - name: Geo assets
         run: |
-          node scripts/build-android-www.js
           mkdir -p android/app/src/main/assets/geo/rule-sets
           cp cores/geoip.dat cores/geosite.dat android/app/src/main/assets/geo/
           cp cores/rule-sets/*.srs android/app/src/main/assets/geo/rule-sets/
@@ -74,11 +73,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.11.1
+      - name: Kotlin logic tests (parser and config generators against the fixtures)
+        working-directory: android
+        run: gradle --no-daemon :app:testDebugUnitTest -Pabi=x86_64
       - name: Build signed release APK (arm64-v8a)
         working-directory: android
         run: |
           gradle --no-daemon :app:assembleRelease -Pabi=arm64-v8a
-          V=$(node -p "require('../package.json').version")
+          V=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
           echo "VERSION=$V" >> "$GITHUB_ENV"
           cp app/build/outputs/apk/release/app-release.apk "../Simorgh-$V-android-arm64-v8a.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "../Simorgh-$V-android-arm64-v8a.apk" | head -8
@@ -144,4 +146,4 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v$VERSION"; APK="Simorgh-$VERSION-android-arm64-v8a.apk"
-          if gh release view "$TAG" >/dev/null 2>&1; then gh release upload "$TAG" "$APK" --clobber; else gh release create "$TAG" "$APK" --title "Simorgh $VERSION" --notes-file extras/RELEASE-NOTES.md --target "$GITHUB_SHA"; fi
+          if gh release view "$TAG" >/dev/null 2>&1; then gh release upload "$TAG" "$APK" --clobber; else gh release create "$TAG" "$APK" --title "Simorgh $VERSION (Android)" --notes-file extras/RELEASE-NOTES-ANDROID.md --target "$GITHUB_SHA"; fi

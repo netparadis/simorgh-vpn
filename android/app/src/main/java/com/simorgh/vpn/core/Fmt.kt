@@ -1,0 +1,53 @@
+package com.simorgh.vpn.core
+
+import java.util.Locale
+
+/** Number formatting shared by all screens. Persian UI uses Persian digits. */
+object Fmt {
+    class Sized(val value: String, val unit: String) {
+        override fun toString(): String = "$value $unit"
+    }
+
+    fun digits(s: String, lang: String): String {
+        if (lang != "fa") return s
+        val sb = StringBuilder(s.length)
+        for (c in s) sb.append(if (c in '0'..'9') ('\u06F0' + (c - '0')) else if (c == '.' && sb.isNotEmpty() && sb.last() in '\u06F0'..'\u06F9') '٫' else c)
+        return sb.toString()
+    }
+
+    private fun num(v: Double): String = when {
+        v >= 100 -> String.format(Locale.US, "%.0f", v)
+        v >= 10 -> String.format(Locale.US, "%.1f", v)
+        else -> String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.').ifEmpty { "0" }
+    }
+
+    fun bytes(n: Double, lang: String): Sized {
+        val units = listOf("B", "KB", "MB", "GB", "TB")
+        var v = if (n < 0) 0.0 else n
+        var i = 0
+        while (v >= 1000 && i < units.size - 1) { v /= 1024; i++ }
+        return Sized(digits(if (i == 0) v.toLong().toString() else num(v), lang), units[i])
+    }
+
+    /** Bytes per second shown as bits per second. */
+    fun speed(bytesPerSec: Double, lang: String): Sized {
+        val units = listOf("bps", "Kbps", "Mbps", "Gbps")
+        var v = (if (bytesPerSec < 0) 0.0 else bytesPerSec) * 8
+        var i = 0
+        while (v >= 1000 && i < units.size - 1) { v /= 1000; i++ }
+        return Sized(digits(if (i == 0) v.toLong().toString() else num(v), lang), units[i])
+    }
+
+    fun clock(totalSecs: Long, lang: String): String {
+        val s = if (totalSecs < 0) 0 else totalSecs
+        return digits(String.format(Locale.US, "%02d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60), lang)
+    }
+
+    /** 3725 s -> "1:02" (hours:minutes) */
+    fun hoursMinutes(totalSecs: Double, lang: String): String {
+        val m = (totalSecs / 60).toLong()
+        return digits(String.format(Locale.US, "%d:%02d", m / 60, m % 60), lang)
+    }
+
+    fun int(n: Long, lang: String): String = digits(n.toString(), lang)
+}

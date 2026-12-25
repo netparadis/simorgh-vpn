@@ -1,0 +1,318 @@
+package com.simorgh.vpn.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.simorgh.vpn.App
+import com.simorgh.vpn.R
+import com.simorgh.vpn.Status
+import com.simorgh.vpn.core.Fmt
+import com.simorgh.vpn.core.Geo
+import com.simorgh.vpn.core.b
+import com.simorgh.vpn.core.s
+import kotlinx.coroutines.delay
+
+/** Current time, refreshed every second while [active]. */
+@Composable
+fun rememberNow(active: Boolean): Long {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(active) {
+        while (active) { now = System.currentTimeMillis(); delay(1000) }
+    }
+    return now
+}
+
+@Composable
+fun HomeScreen() {
+    val st = App.status
+    val sel = App.selected
+    val lang = LocalLang.current
+    val animate = !App.settings.b("reduceMotion")
+    val others = remember(App.profiles) { App.profiles.mapNotNull { it.country }.toSet() }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact = maxHeight < 640.dp
+        WorldMap(Modifier.fillMaxSize(), selected = sel?.country, state = st.state, others = others, animate = animate, centerFraction = if (compact) 0.27f else 0.31f)
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            // ---- header
+            Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(R.mipmap.ic_launcher), contentDescription = null, modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)))
+                Spacer(Modifier.width(10.dp))
+                Txt(tr("app_name"), size = 20.sp, weight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+                IconBtn(if (pal.dark) R.drawable.ic_l_sun else R.drawable.ic_l_moon, { App.setSetting("theme", if (App.settings.s("theme") == "light") "dark" else "light") })
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).background(pal.surface2).border(1.dp, pal.line, CircleShape).clickable { App.setSetting("language", if (lang == "fa") "en" else "fa") },
+                    contentAlignment = Alignment.Center
+                ) { Txt(if (lang == "fa") "EN" else "فا", size = 12.sp, weight = FontWeight.Bold, color = pal.text2, align = TextAlign.Center) }
+            }
+            StatusChip(st, Modifier.align(Alignment.CenterHorizontally))
+            Spacer(Modifier.weight(1f))
+
+            // ---- messages
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                AnimatedVisibility(st.errorCode != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { ErrorBanner(st) }
+            }
+
+            // ---- power button
+            PowerButton(st, animate, Modifier.align(Alignment.CenterHorizontally))
+            Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
+
+            // ---- server, speeds, usage
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                if (sel == null) {
+                    Card(onClick = { Ui.showAdd() }) {
+                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(46.dp).clip(CircleShape).background(pal.primarySoft), contentAlignment = Alignment.Center) { Ic(R.drawable.ic_l_plus, pal.primary, 22.dp) }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Txt(tr("home_add_title"), weight = FontWeight.Bold, size = 15.sp, maxLines = 1)
+                                Txt(tr("home_add_text"), size = 12.sp, color = pal.muted, maxLines = 2)
+                            }
+                            Forward()
+                        }
+                    }
+                } else {
+                    Card(onClick = { Nav.go("locations") }) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Flag(sel.country, 46.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Txt(sel.name, weight = FontWeight.Bold, size = 15.sp, maxLines = 1)
+                                val country = if (sel.country != null) Geo.displayName(sel.country, lang) else ""
+                                Txt(listOf(country, sel.desc).filter { it.isNotEmpty() }.joinToString(" · "), size = 12.sp, color = pal.muted, maxLines = 1)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            val ms = if (st.connected && st.profileId == sel.id && st.delay != 0) st.delay else App.pings[sel.id]
+                            PingBadge(ms, App.pinging.contains(sel.id) || (st.connected && st.delay == 0 && st.profileId == sel.id))
+                            Spacer(Modifier.width(6.dp))
+                            Forward()
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                val sp = App.speed
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SpeedTile(tr("download"), R.drawable.ic_l_arrow_down, pal.green, sp.down, sp.downHistory, st.connected)
+                    SpeedTile(tr("upload"), R.drawable.ic_l_arrow_up, pal.primary, sp.up, sp.upHistory, st.connected)
+                }
+                if (!compact) {
+                    Spacer(Modifier.height(10.dp))
+                    val today = remember(App.usageVersion) { App.usage.report("today").total }
+                    Card(onClick = { Nav.open("usage") }, radius = 16.dp) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Ic(R.drawable.ic_l_chart_no_axes_column, pal.primary, 18.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Txt(tr("usage_title"), weight = FontWeight.Medium, size = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                            Txt(tr("today") + " ", size = 12.sp, color = pal.muted, maxLines = 1)
+                            Txt(Fmt.bytes(today, lang).toString(), size = 13.sp, weight = FontWeight.SemiBold, maxLines = 1, ltr = true)
+                            Spacer(Modifier.width(6.dp))
+                            Forward()
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun StatusChip(st: Status, modifier: Modifier) {
+    val lang = LocalLang.current
+    val now = rememberNow(st.connected)
+    val (icon, tint, text) = when (st.state) {
+        "connected" -> Triple(R.drawable.ic_l_shield_check, pal.greenText, Fmt.clock(maxOf(0L, (now - st.since) / 1000), lang))
+        "connecting" -> Triple(R.drawable.ic_l_shield, pal.amberText, tr(when (st.stage) { "tun" -> "stage_tun"; else -> "stage_core" }))
+        "disconnecting" -> Triple(R.drawable.ic_l_shield, pal.amberText, tr("disconnecting"))
+        else -> Triple(R.drawable.ic_l_shield_off, pal.muted, tr("not_protected"))
+    }
+    Row(
+        modifier.padding(top = 2.dp).clip(CircleShape).background(pal.surface.copy(alpha = 0.86f)).border(1.dp, pal.line, CircleShape).padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Ic(icon, tint, 16.dp)
+        Spacer(Modifier.width(8.dp))
+        Txt(text, size = 13.sp, color = if (st.connected) pal.greenText else pal.text2, weight = FontWeight.SemiBold, maxLines = 1, ltr = st.connected)
+        if (st.connected && st.ip.isNotEmpty()) {
+            Box(Modifier.padding(horizontal = 10.dp).width(1.dp).height(14.dp).background(pal.line2))
+            Txt(st.ip, size = 12.sp, color = pal.text2, maxLines = 1, ltr = true, mono = true)
+        }
+    }
+}
+
+@Composable
+private fun ErrorBanner(st: Status) {
+    val shape = RoundedCornerShape(16.dp)
+    Row(Modifier.padding(bottom = 10.dp).fillMaxWidth().clip(shape).background(pal.surface).border(1.dp, pal.red.copy(alpha = 0.45f), shape).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Ic(R.drawable.ic_l_triangle_alert, pal.redText, 20.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Txt(errorText(st.errorCode ?: ""), size = 13.sp, weight = FontWeight.SemiBold, color = pal.redText)
+            if (st.errorDetail.isNotEmpty()) Txt(st.errorDetail.lines().last().take(160), size = 11.sp, color = pal.muted, maxLines = 2, ltr = true, mono = true)
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.clip(RoundedCornerShape(10.dp)).background(pal.surface2).clickable { Nav.open("logs") }.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Txt(tr("logs"), size = 12.sp, color = pal.text2, weight = FontWeight.Medium, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+fun errorText(code: String): String = tr(
+    when (code) {
+        "NO_PROFILE" -> "err_no_profile"
+        "UNSUPPORTED" -> "err_unsupported"
+        "VPN_DENIED" -> "err_vpn_denied"
+        "TUN_FAILED" -> "err_tun"
+        "CORE_EXIT" -> "err_core_exit"
+        "START_FAILED" -> "err_start"
+        else -> "err_generic"
+    }
+)
+
+/** The connect button: a 72 dp disc. A ring spins while connecting and breathes while connected. */
+@Composable
+private fun PowerButton(st: Status, animate: Boolean, modifier: Modifier) {
+    val on = st.connected
+    val busy = st.busy
+    val ring by animateColorAsState(if (on) pal.green else if (busy) pal.amber else pal.primary, tween(300), label = "ring")
+    val still = remember { mutableFloatStateOf(0f) }
+    val clock: State<Float> = if (animate && (on || busy)) rememberInfiniteTransition(label = "power").animateFloat(0f, 1f, infiniteRepeatable(tween(if (busy) 1100 else 2600, easing = LinearEasing), RepeatMode.Restart), label = "p") else still
+    val fillOn = Brush.verticalGradient(listOf(Color(0xFF2EE6A6), Color(0xFF12A87A)))
+    val fillOff = Brush.verticalGradient(listOf(pal.surface2, pal.surface))
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(104.dp).onGloballyPositioned { Ui.powerBounds = it.boundsInWindow() }
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    if (App.profiles.isEmpty()) Ui.showAdd() else App.toggle()
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(Modifier.size(104.dp)) {
+                val c = Offset(size.width / 2, size.height / 2)
+                val r = 36.dp.toPx()
+                val t = clock.value
+                if (on) {
+                    // breathing halo
+                    val k = if (t < 0.5f) t * 2 else (1 - t) * 2
+                    drawCircle(ring.copy(alpha = 0.10f + 0.10f * k), r + (10 + 6 * k).dp.toPx(), c)
+                } else if (!busy) drawCircle(ring.copy(alpha = 0.10f), r + 9.dp.toPx(), c)
+                drawCircle(if (on) fillOn else fillOff, r, c)
+                drawCircle(ring.copy(alpha = if (on) 0.9f else 0.55f), r, c, style = Stroke(2.5f.dp.toPx()))
+                if (busy) {
+                    val rr = r + 7.dp.toPx()
+                    drawArc(ring, startAngle = t * 360f, sweepAngle = 110f, useCenter = false, topLeft = Offset(c.x - rr, c.y - rr), size = Size(rr * 2, rr * 2), style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
+                }
+            }
+            Ic(R.drawable.ic_l_power, if (on) Color(0xFF05281C) else ring, 30.dp)
+        }
+        Txt(
+            tr(when (st.state) { "connected" -> "connected"; "connecting" -> "connecting"; "disconnecting" -> "disconnecting"; else -> "tap_to_connect" }),
+            size = 13.sp, weight = FontWeight.SemiBold, color = if (on) pal.greenText else if (busy) pal.amberText else pal.text2, maxLines = 1, align = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun RowScope.SpeedTile(label: String, icon: Int, color: Color, bytesPerSec: Double, history: FloatArray, active: Boolean) {
+    val lang = LocalLang.current
+    val v = Fmt.speed(if (active) bytesPerSec else 0.0, lang)
+    Card(Modifier.weight(1f), radius = 16.dp) {
+        Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Ic(icon, color, 15.dp)
+                Spacer(Modifier.width(6.dp))
+                Txt(label, size = 12.sp, color = pal.muted, maxLines = 1)
+            }
+            // number and unit always read left-to-right, whatever the UI language
+            Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                Txt(v.value, size = 21.sp, weight = FontWeight.Bold, maxLines = 1, ltr = true)
+                Spacer(Modifier.width(5.dp))
+                Txt(v.unit, size = 11.sp, color = pal.muted, maxLines = 1, ltr = true, modifier = Modifier.padding(bottom = 4.dp))
+            }
+            Sparkline(history, color, Modifier.fillMaxWidth().height(22.dp))
+        }
+    }
+}
+
+@Composable
+private fun Sparkline(values: FloatArray, color: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val base = h - 1.dp.toPx()
+        if (values.size < 2 || values.all { it <= 0f }) {
+            drawLine(color.copy(alpha = 0.25f), Offset(0f, base), Offset(w, base), strokeWidth = 1.5f.dp.toPx(), cap = StrokeCap.Round)
+            return@Canvas
+        }
+        val peak = values.max().coerceAtLeast(1f)
+        val n = 40
+        val step = w / (n - 1)
+        val x0 = w - step * (values.size - 1)
+        val line = Path()
+        for (i in values.indices) {
+            val x = x0 + i * step
+            val y = base - (values[i] / peak) * (h - 4.dp.toPx())
+            if (i == 0) line.moveTo(x, y) else line.lineTo(x, y)
+        }
+        val area = Path().apply { addPath(line); lineTo(w, base); lineTo(x0, base); close() }
+        drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = 0.28f), Color.Transparent)))
+        drawPath(line, color, style = Stroke(1.6f.dp.toPx(), cap = StrokeCap.Round))
+    }
+}

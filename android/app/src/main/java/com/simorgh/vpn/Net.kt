@@ -1,0 +1,102 @@
+package com.simorgh.vpn
+
+import android.content.Context
+import android.net.ConnectivityManager
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URL
+
+/** Blocking network helpers. Call them from a background dispatcher. */
+object Net {
+    class Response(val status: Int, val headers: Map<String, String>, val body: String, val ms: Long)
+
+    fun freePort(): Int = try {
+        ServerSocket(0).use { it.localPort }
+    } catch (e: Exception) {
+        20000 + (Math.random() * 20000).toInt()
+    }
+
+    /** GET through the local HTTP proxy port of a core (0 = direct). Follows redirects. */
+    fun http(url: String, proxyPort: Int = 0, timeoutMs: Int = 8000, headers: Map<String, String> = emptyMap()): Response {
+        val t0 = System.nanoTime()
+        var conn: HttpURLConnection? = null
+        try {
+            var target = URL(url)
+            var redirects = 0
+            while (true) {
+                val proxy = if (proxyPort > 0) Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", proxyPort)) else Proxy.NO_PROXY
+                val c = target.openConnection(proxy) as HttpURLConnection
+                conn = c
+                c.connectTimeout = timeoutMs
+                c.readTimeout = timeoutMs
+                c.instanceFollowRedirects = false
+                c.useCaches = false
+                c.setRequestProperty("Connection", "close")
+                for ((k, v) in headers) c.setRequestProperty(k, v)
+                val code = c.responseCode
+                val loc = c.getHeaderField("Location")
+                if (code in 300..399 && loc != null && redirects < 5) {
+                    c.disconnect()
+                    target = URL(target, loc)
+                    redirects++
+                    continue
+                }
+                val h = HashMap<String, String>()
+                for ((k, v) in c.headerFields) if (k != null && v != null && v.isNotEmpty()) h[k.lowercase()] = v.joinToString(", ")
+                val stream = if (code >= 400) c.errorStream else c.inputStream
+                val out = ByteArrayOutputStream()
+                if (stream != null) {
+                    val buf = ByteArray(16384)
+                    while (true) {
+                        val n = stream.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        if (out.size() > 8 * 1024 * 1024) throw IllegalStateException("response too large")
+                    }
+                    stream.close()
+                }
+                return Response(code, h, out.toString("UTF-8"), maxOf(1L, (System.nanoTime() - t0) / 1_000_000))
+            }
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) { }
+        }
+    }
+
+    /** Time of an HTTP round trip through a proxy port, or -1. */
+    fun measure(port: Int, url: String, timeoutMs: Int): Int = try {
+        val r = http(url, port, timeoutMs)
+        if (r.status in 200..399) r.ms.toInt() else -1
+    } catch (e: Throwable) {
+        -1
+    }
+
+    fun tcpPing(host: String, port: Int, timeoutMs: Int): Int = try {
+        val t0 = System.nanoTime()
+        Socket().use { it.connect(InetSocketAddress(host, port), timeoutMs) }
+        maxOf(1L, (System.nanoTime() - t0) / 1_000_000).toInt()
+    } catch (e: Throwable) {
+        -1
+    }
+
+    /** IPv4 DNS servers of the active network: an exec'd core has no Android resolver configuration of its own. */
+    fun systemDns(ctx: Context): List<String> = try {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val net = cm.activeNetwork
+        val lp = if (net != null) cm.getLinkProperties(net) else null
+        lp?.dnsServers?.filter { it is Inet4Address && !it.isLoopbackAddress }?.mapNotNull { it.hostAddress } ?: emptyList()
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    fun online(ctx: Context): Boolean = try {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        cm.activeNetwork != null
+    } catch (e: Exception) {
+        true
+    }
+}

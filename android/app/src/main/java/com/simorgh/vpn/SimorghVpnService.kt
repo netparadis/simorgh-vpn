@@ -33,24 +33,22 @@ class SimorghVpnService : VpnService() {
         @Volatile var socksPort: Int = 0
         @Volatile var profileId: String = ""
         @Volatile var core: String = ""
-        @Volatile var listener: ((String) -> Unit)? = null
+        @Volatile var listener: ((JSONObject) -> Unit)? = null
 
-        fun stateJson(): String {
-            val o = JSONObject().put("state", state).put("since", since).put("socksPort", socksPort).put("profileId", profileId).put("core", core)
-            var up = 0L
-            var down = 0L
+        /** Bytes through the tunnel since it came up: [uploaded, downloaded]. */
+        fun traffic(): LongArray {
             if (state == "connected") {
                 try {
                     val s = TProxyService.TProxyGetStats()
-                    if (s != null && s.size >= 4) { up = s[1]; down = s[3] }
+                    if (s != null && s.size >= 4) return longArrayOf(s[1], s[3])
                 } catch (_: Throwable) {
                 }
             }
-            return o.put("up", up).put("down", down).toString()
+            return longArrayOf(0, 0)
         }
 
         private fun emit(obj: JSONObject) {
-            listener?.invoke(obj.toString())
+            listener?.invoke(obj)
         }
 
         fun start(ctx: Context, config: String) {
@@ -58,8 +56,8 @@ class SimorghVpnService : VpnService() {
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
         }
 
-        fun stop(ctx: Context) {
-            if (state == "idle") return
+        fun stop(ctx: Context, force: Boolean = false) {
+            if (state == "idle" && !force) return
             try {
                 ctx.startService(Intent(ctx, SimorghVpnService::class.java).setAction(ACTION_STOP))
             } catch (_: Exception) {
@@ -83,6 +81,13 @@ class SimorghVpnService : VpnService() {
                 showNotification(getString(R.string.notif_connecting), "")
                 val gen = ++generation
                 Thread { bringUp(cfg, gen) }.start()
+            }
+            else -> {
+                // started by the system ("Always-on VPN", or after the process was killed): connect the selected config
+                showNotification(getString(R.string.notif_connecting), "")
+                App.init(applicationContext)
+                if (state == "idle") App.connectFromSystem()
+                return START_STICKY
             }
         }
         return START_NOT_STICKY

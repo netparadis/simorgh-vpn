@@ -1,0 +1,147 @@
+package com.simorgh.vpn.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.simorgh.vpn.App
+import com.simorgh.vpn.R
+import com.simorgh.vpn.core.b
+import com.simorgh.vpn.core.s
+
+/** Where the user is: one of four tabs, plus a stack of pages opened on top of them. */
+object Nav {
+    var tab by mutableStateOf("home")
+        private set
+    val pages = mutableStateListOf<String>()
+
+    fun go(t: String) {
+        pages.clear()
+        tab = t
+    }
+
+    fun open(page: String) {
+        if (pages.lastOrNull() != page) pages.add(page)
+    }
+
+    /** @return false when there is nothing left to go back to */
+    fun back(): Boolean {
+        if (pages.isNotEmpty()) { pages.removeAt(pages.size - 1); return true }
+        if (tab != "home") { tab = "home"; return true }
+        return false
+    }
+}
+
+/** UI-wide transient state and the hooks the activity provides. */
+object Ui {
+    var addSheet by mutableStateOf(false)
+    /** "" | "manual" | "sub": which form the add sheet opens with */
+    var addMode by mutableStateOf("")
+    /** Subscription URL the add sheet starts with (from a scanned or shared link). */
+    var addUrl by mutableStateOf("")
+    var scanQr: (() -> Unit)? = null
+    var share: ((title: String, text: String) -> Unit)? = null
+    var openUrl: ((String) -> Unit)? = null
+    var openVpnSettings: (() -> Unit)? = null
+    /** Window bounds of the power button; used by the end-to-end test to tap it like a finger would. */
+    @Volatile var powerBounds: Rect = Rect.Zero
+
+    fun showAdd(mode: String = "") {
+        if (mode != "sub") addUrl = ""
+        addMode = mode
+        addSheet = true
+    }
+}
+
+@Composable
+fun Root() {
+    val settings = App.settings
+    val lang = settings.s("language", "fa")
+    SimorghTheme(dark = settings.s("theme") != "light", lang = lang) {
+        val page = Nav.pages.lastOrNull()
+        val key = page ?: ("tab:" + Nav.tab)
+        Box(Modifier.fillMaxSize().background(pal.bg)) {
+            Column(Modifier.fillMaxSize()) {
+                AnimatedContent(
+                    targetState = key, modifier = Modifier.weight(1f).fillMaxWidth(), label = "page",
+                    transitionSpec = { fadeIn(tween(if (settings.b("reduceMotion")) 0 else 200)) togetherWith fadeOut(tween(if (settings.b("reduceMotion")) 0 else 120)) }
+                ) { k ->
+                    when (k) {
+                        "tab:home" -> HomeScreen()
+                        "tab:locations" -> LocationsScreen()
+                        "tab:subs" -> SubsScreen()
+                        "tab:settings" -> SettingsScreen()
+                        "usage" -> UsageScreen()
+                        "logs" -> LogsScreen()
+                        "about" -> AboutScreen()
+                        "split" -> SplitScreen()
+                        else -> SettingsPage(k)
+                    }
+                }
+                if (page == null) BottomNav()
+            }
+            ToastHost(bottomOffset = if (page == null) 84.dp else 20.dp)
+        }
+        if (Ui.addSheet) AddSheet(onClose = { Ui.addSheet = false })
+        BackHandler(enabled = page != null || Nav.tab != "home") { Nav.back() }
+    }
+}
+
+@Composable
+private fun BottomNav() {
+    val items = listOf(
+        Triple("home", R.drawable.ic_l_house, "nav_home"), Triple("locations", R.drawable.ic_l_earth, "nav_locations"),
+        Triple("subs", R.drawable.ic_l_layers, "nav_subs"), Triple("settings", R.drawable.ic_l_sliders_horizontal, "nav_settings")
+    )
+    // the bar's background runs under the system navigation bar; its buttons stay above it
+    Box(Modifier.fillMaxWidth().background(pal.nav).border(1.dp, pal.line)) {
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(64.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            for ((id, icon, label) in items) {
+                val on = Nav.tab == id
+                Row(
+                    Modifier.weight(if (on) 1.5f else 1f).padding(horizontal = 4.dp).height(44.dp).clip(RoundedCornerShape(16.dp))
+                        .background(if (on) pal.primarySoft else androidx.compose.ui.graphics.Color.Transparent)
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { Nav.go(id) },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
+                ) {
+                    Ic(icon, if (on) pal.primary else pal.muted, 21.dp)
+                    if (on) {
+                        Spacer(Modifier.width(8.dp))
+                        Txt(tr(label), color = pal.primary, size = 13.sp, weight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}

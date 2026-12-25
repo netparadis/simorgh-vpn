@@ -1,0 +1,38 @@
+name: Android compile check
+
+# Quick feedback while working on the Android app: compiles the Kotlin sources (app, unit
+# tests, instrumentation tests) and runs the JVM logic tests. No native build, no emulator.
+on:
+  push:
+    branches: ['android-**']
+  workflow_dispatch:
+
+concurrency:
+  group: android-compile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+      - name: Compile and run the logic tests
+        working-directory: android
+        run: gradle --no-daemon -q :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest -Pabi=x86_64 2>&1 | grep -vE "^w: " | tee ../compile.txt; test ${PIPESTATUS[0]} -eq 0
+      - name: Lint (reported, not fatal)
+        if: always()
+        working-directory: android
+        run: gradle --no-daemon -q :app:lintDebug -Pabi=x86_64 > /dev/null 2>&1; python3 - <<'PY' || true
+          import re, glob
+          for f in glob.glob('app/build/reports/lint-results-debug.txt'):
+              t = open(f).read()
+              print(t[-6000:])
+          PY
