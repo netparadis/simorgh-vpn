@@ -7,6 +7,12 @@
 1. از بخش **Releases** همین ریپازیتوری فایل `Simorgh-…-win-x64-portable.zip` را دانلود کنید.
 2. فایل را Extract کنید و `Simorgh.exe` را اجرا کنید. نصب لازم نیست و همه‌چیز داخل همان پوشه می‌ماند.
 
+### اندروید
+
+فایل `Simorgh-…-android-arm64-v8a.apk` را از همان بخش **Releases** دانلود و نصب کنید (اندروید ۷ به بالا، پردازنده‌های arm64).
+نسخهٔ اندروید یک برنامهٔ Kotlin است: `VpnService` + کتابخانهٔ hev-socks5-tunnel + هسته‌های Xray و sing-box؛
+رابط کاربری و منطق ساخت کانفیگ با نسخهٔ ویندوز مشترک است. سورس آن در پوشهٔ `android/` و کلید امضا در `android/signing/` قرار دارد.
+
 ## امکانات
 
 - پروتکل‌ها: VLESS (Reality / Vision / XHTTP / WS / gRPC / HTTPUpgrade / mKCP)، VMess، Trojan، Shadowsocks (و 2022)، Hysteria2، TUIC، SOCKS، WireGuard و JSON کامل Xray یا sing-box
