@@ -43,7 +43,9 @@ object UsageCheck {
         eq("bytes0", "0 B", Fmt.bytes(0.0, "en").toString()); eq("bytes", "1.5 KB", Fmt.bytes(1536.0, "en").toString())
         eq("bytesMB", "78.8 MB", Fmt.bytes(78.8 * 1048576, "en").toString()); eq("bytesFa", "۷۸٫۸ MB", Fmt.bytes(78.8 * 1048576, "fa").toString())
         eq("speed", "2.8 Mbps", Fmt.speed(350000.0, "en").toString()); eq("clock", "01:02:03", Fmt.clock(3723, "en")); eq("clockFa", "۰۰:۰۰:۲۴", Fmt.clock(24, "fa"))
-        eq("hm", "1:02", Fmt.hoursMinutes(3725.0, "en")); eq("big", "999 B", Fmt.bytes(999.0, "en").toString()); eq("gb", "1.21 GB", Fmt.bytes(1.3e9, "en").toString())
+        eq("hm", "1:02", Fmt.hoursMinutes(3725.0, "en")); eq("round", "50 GB", Fmt.bytes(50.0 * 1073741824, "en").toString())
+        eq("dur1", "42 s", Fmt.duration(42.0, "en")); eq("dur2", "۱۲ دقیقه", Fmt.duration(725.0, "fa")); eq("dur3", "3 h 5 min", Fmt.duration(11100.0, "en")); eq("dur4", "۲ ساعت", Fmt.duration(7200.0, "fa"))
+        eq("big", "999 B", Fmt.bytes(999.0, "en").toString()); eq("gb", "1.21 GB", Fmt.bytes(1.3e9, "en").toString())
         return fails
     }
 }

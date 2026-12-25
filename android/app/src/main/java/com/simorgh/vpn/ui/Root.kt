@@ -70,6 +70,9 @@ object Ui {
     var addMode by mutableStateOf("")
     /** Subscription URL the add sheet starts with (from a scanned or shared link). */
     var addUrl by mutableStateOf("")
+    /** Id of the config whose action sheet is open, and the form it shows ("" | "edit" | "qr"). */
+    var profileSheet by mutableStateOf<String?>(null)
+    var profileSheetMode by mutableStateOf("")
     var scanQr: (() -> Unit)? = null
     var share: ((title: String, text: String) -> Unit)? = null
     var openUrl: ((String) -> Unit)? = null

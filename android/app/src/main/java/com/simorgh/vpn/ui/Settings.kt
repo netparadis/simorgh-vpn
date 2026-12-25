@@ -427,6 +427,7 @@ fun SplitScreen() {
 private val LOG_VERBOSE = Regex("\\b(INFO|DEBUG|TRACE)\\b|\\[(Info|Debug)\\]")
 private val LOG_ERROR = Regex("error|fatal|failed|panic", RegexOption.IGNORE_CASE)
 private val LOG_WARN = Regex("warn", RegexOption.IGNORE_CASE)
+private val LOG_STAMPED = Regex("^([+-]\\d{4} )?\\d{4}[-/]\\d{2}[-/]\\d{2} ")
 @Composable
 fun LogsScreen() {
     val lang = LocalLang.current
@@ -456,7 +457,8 @@ fun LogsScreen() {
             items(lines.size) { i ->
                 val l = lines[i]
                 val color = when { LOG_ERROR.containsMatchIn(l.text) -> pal.redText; LOG_WARN.containsMatchIn(l.text) -> pal.amberText; l.src == "app" -> pal.primary; else -> pal.text2 }
-                Txt("${fmt.format(Date(l.t))}  ${l.text}", size = 10.5.sp, color = color, mono = true, ltr = true, align = TextAlign.Left, lineHeight = 15.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp))
+                // the cores stamp their own lines; only add a time where there is none
+                Txt(if (LOG_STAMPED.containsMatchIn(l.text)) l.text else "${fmt.format(Date(l.t))}  ${l.text}", size = 10.5.sp, color = color, mono = true, ltr = true, align = TextAlign.Left, lineHeight = 15.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp))
             }
         }
     }

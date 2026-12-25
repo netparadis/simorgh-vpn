@@ -122,7 +122,7 @@ private fun SubCard(s: SubView, updating: Boolean, onUpdate: () -> Unit, onMore:
                 Spacer(Modifier.height(6.dp))
                 val days = (s.expire * 1000 - System.currentTimeMillis()) / 86400000
                 val date = Fmt.digits(SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(s.expire * 1000)), lang)
-                Txt(if (days < 0) tr("expired") else Strings.get("expires_in", lang).replace("{n}", Fmt.int(days, lang)).replace("{d}", date), size = 12.sp, color = if (days < 3) pal.redText else pal.muted, maxLines = 1)
+                Txt(if (days < 0) tr("expired") else Strings.get("expires_in", lang).replace("{n}", Fmt.int(days, lang)).replace("{d}", Fmt.isolate(date)), size = 12.sp, color = if (days < 3) pal.redText else pal.muted, maxLines = 1)
             }
         }
     }

@@ -17,7 +17,7 @@ object Fmt {
 
     private fun num(v: Double): String = when {
         v >= 100 -> String.format(Locale.US, "%.0f", v)
-        v >= 10 -> String.format(Locale.US, "%.1f", v)
+        v >= 10 -> String.format(Locale.US, "%.1f", v).removeSuffix(".0")
         else -> String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.').ifEmpty { "0" }
     }
 
@@ -50,4 +50,19 @@ object Fmt {
     }
 
     fun int(n: Long, lang: String): String = digits(n.toString(), lang)
+
+    /** "42 s", "12 min", "3 h 05 min" (Persian: "۴۲ ثانیه", "۱۲ دقیقه", "۳ ساعت و ۵ دقیقه"). */
+    fun duration(totalSecs: Double, lang: String): String {
+        val s = if (totalSecs < 0) 0L else totalSecs.toLong()
+        val fa = lang == "fa"
+        return when {
+            s < 60 -> digits("$s", lang) + if (fa) " ثانیه" else " s"
+            s < 3600 -> digits("${s / 60}", lang) + if (fa) " دقیقه" else " min"
+            fa -> digits("${s / 3600}", lang) + " ساعت" + (if ((s % 3600) / 60 > 0) " و " + digits("${(s % 3600) / 60}", lang) + " دقیقه" else "")
+            else -> "${s / 3600} h" + (if ((s % 3600) / 60 > 0) " ${(s % 3600) / 60} min" else "")
+        }
+    }
+
+    /** Keeps a date or other left-to-right token in its own order inside right-to-left text. */
+    fun isolate(s: String): String = "\u2066" + s + "\u2069"
 }

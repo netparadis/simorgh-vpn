@@ -229,7 +229,12 @@ class VpnEndToEndTest {
             // ---- every screen, while connected
             Logs.add("app", "test: screens")
             main { Nav.go("locations") }; screenshot("04-locations")
-            main { Ui.showAdd() }; screenshot("05-add-sheet")
+            main { Ui.profileSheet = p.id }; screenshot("04b-config-actions")
+            main { Ui.profileSheetMode = "qr" }; screenshot("04c-config-qr")
+            main { Ui.profileSheetMode = "edit" }; screenshot("04d-config-edit")
+            main { Ui.profileSheet = null; Ui.profileSheetMode = ""; Ui.showAdd() }; screenshot("05-add-sheet")
+            main { Ui.addSheet = false; Ui.showAdd("manual") }; screenshot("05b-add-manual")
+            main { Ui.addSheet = false; Ui.showAdd("sub") }; screenshot("05c-add-subscription")
             main { Ui.addSheet = false; Nav.go("subs") }; screenshot("06-subscriptions")
             main { Nav.go("settings") }; screenshot("07-settings")
             main { Nav.open("split"); App.setSetting("splitMode", "exclude") }; Thread.sleep(2500); screenshot("08-split-apps")
@@ -257,8 +262,27 @@ class VpnEndToEndTest {
             shell("wm size reset"); shell("wm density reset")
             Thread.sleep(2000)
 
+            // a server that does not answer: the tunnel comes up, and the app says that nothing comes back
+            val dead = App.profiles.first { it.name == "Amsterdam 01" }
+            main { App.select(dead.id) }
+            waitFor("switched to the dead server", 60000) { App.status.connected && App.status.profileId == dead.id }
+            waitFor("no reply detected", 60000) { App.status.delay < 0 }
+            screenshot("22-server-not-responding")
+
             main { App.disconnect() }
             waitFor("disconnected at the end", 15000) { App.status.state == "disconnected" && SimorghVpnService.state == "idle" }
+
+            // a config the core rejects: a clear error with the core's own message, and no half-open VPN
+            val bad = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.importText("""{"remarks":"Broken","outbounds":[{"protocol":"vless","settings":{"address":"203.0.113.9","port":443,"id":"not-a-uuid"},"streamSettings":{"network":"nope"}}]}""") }
+            assertEquals("broken JSON config is accepted as a custom config", 1, bad.added)
+            main { App.connect(bad.firstId) }
+            waitFor("start failure reported", 60000) { App.status.errorCode != null }
+            assertEquals("error code", "START_FAILED", App.status.errorCode)
+            assertEquals("service is not left running", "idle", SimorghVpnService.state)
+            assertTrue("network still works after a failed start", shell("sh /data/local/tmp/simorgh-fetch.sh").contains(" 204"))
+            main { Nav.go("home") }
+            screenshot("23-start-error")
+            main { App.delete(listOf(bad.firstId!!)) }
             assertNotNull(App.selected)
         }
     }

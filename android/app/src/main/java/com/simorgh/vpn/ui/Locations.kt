@@ -56,7 +56,6 @@ fun LocationsScreen() {
     var filter by rememberSaveable { mutableStateOf("all") }
     var sortByPing by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var actions by remember { mutableStateOf<ProfileView?>(null) }
     var confirmClear by remember { mutableStateOf("") }
     val all = App.profiles
     val subs = App.subs
@@ -115,7 +114,7 @@ fun LocationsScreen() {
                                 if (!wasActive && App.status.state == "disconnected") App.connect(p.id)
                                 Nav.go("home")
                             },
-                            onMore = { actions = p }
+                            onMore = { Ui.profileSheetMode = ""; Ui.profileSheet = p.id }
                         )
                     }
                     if (list.isEmpty()) item { Txt(tr("no_results"), color = pal.muted, size = 13.sp, align = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 40.dp)) }
@@ -144,7 +143,7 @@ fun LocationsScreen() {
         val ids = if (confirmClear == "failed") list.filter { (App.pings[it.id] ?: 1) <= 0 }.map { it.id } else list.map { it.id }
         Confirm(tr("delete_title"), Strings.get("delete_many_text", lang).replace("{n}", Fmt.int(ids.size.toLong(), lang)), tr("delete"), onDismiss = { confirmClear = "" }) { App.delete(ids) }
     }
-    actions?.let { p -> ProfileSheet(p) { actions = null } }
+    App.profile(Ui.profileSheet)?.let { p -> ProfileSheet(p) { Ui.profileSheet = null; Ui.profileSheetMode = "" } }
 }
 
 @Composable
@@ -185,7 +184,7 @@ private fun ProfileRow(p: ProfileView, selected: Boolean, connected: Boolean, on
 @Composable
 private fun ProfileSheet(p: ProfileView, onClose: () -> Unit) {
     val lang = LocalLang.current
-    var mode by remember { mutableStateOf("") }
+    val mode = Ui.profileSheetMode
     var confirm by remember { mutableStateOf(false) }
     when (mode) {
         "edit" -> { EditSheet(p, onClose); return }
@@ -202,9 +201,9 @@ private fun ProfileSheet(p: ProfileView, onClose: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         SheetAction(R.drawable.ic_l_activity, tr("test_latency")) { App.ping(listOf(p.id)); onClose() }
         SheetAction(R.drawable.ic_l_star, tr(if (p.favorite) "unfavorite" else "favorite")) { App.favorite(p.id, !p.favorite); onClose() }
-        SheetAction(R.drawable.ic_l_pencil, tr("edit")) { mode = "edit" }
+        SheetAction(R.drawable.ic_l_pencil, tr("edit")) { Ui.profileSheetMode = "edit" }
         SheetAction(R.drawable.ic_l_copy, tr("copy_link")) { App.copy(App.links(listOf(p.id))); Toasts.show(Strings.get("copied", lang), "ok"); onClose() }
-        SheetAction(R.drawable.ic_l_qr_code, tr("show_qr")) { mode = "qr" }
+        SheetAction(R.drawable.ic_l_qr_code, tr("show_qr")) { Ui.profileSheetMode = "qr" }
         SheetAction(R.drawable.ic_l_share_2, tr("share")) { Ui.share?.invoke(p.name, App.links(listOf(p.id))); onClose() }
         SheetAction(R.drawable.ic_l_trash_2, tr("delete"), danger = true) { confirm = true }
     }

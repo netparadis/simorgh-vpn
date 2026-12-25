@@ -79,7 +79,7 @@ fun UsageScreen() {
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Stat(tr("connected_time"), Fmt.hoursMinutes(rep.secs, lang), R.drawable.ic_l_clock)
+                Stat(tr("connected_time"), Fmt.duration(rep.secs, lang), R.drawable.ic_l_clock, ltr = false)
                 if (rep.hourly) Stat(tr("configs_used"), Fmt.int(rep.items.size.toLong(), lang), R.drawable.ic_l_layers)
                 else Stat(tr("daily_avg"), Fmt.bytes(rep.perDay, lang).toString(), R.drawable.ic_l_gauge)
                 Stat(tr(if (rep.hourly) "peak_hour" else "peak_day"), if (rep.peak.isEmpty()) "—" else Fmt.digits(rep.peak, lang), R.drawable.ic_l_zap)
@@ -146,12 +146,12 @@ private fun RowScope.TotalTile(label: String, icon: Int, value: String) {
 }
 
 @Composable
-private fun RowScope.Stat(label: String, value: String, icon: Int) {
+private fun RowScope.Stat(label: String, value: String, icon: Int, ltr: Boolean = true) {
     Card(Modifier.weight(1f), radius = 16.dp) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
             Ic(icon, pal.primary, 15.dp)
             Spacer(Modifier.height(4.dp))
-            Txt(value, size = 15.sp, weight = FontWeight.Bold, maxLines = 1, ltr = true, modifier = Modifier.fillMaxWidth())
+            Txt(value, size = 14.sp, weight = FontWeight.Bold, maxLines = 1, ltr = ltr, modifier = Modifier.fillMaxWidth())
             Txt(label, size = 11.sp, color = pal.muted, maxLines = 1)
         }
     }
@@ -209,7 +209,13 @@ private fun ConfigUsage(it: UsageStore.Item, top: Double) {
                 Box(Modifier.fillMaxWidth(if (top > 0) (sum / top).toFloat().coerceIn(0.02f, 1f) else 0f).height(5.dp).clip(CircleShape).background(pal.primary))
             }
             Spacer(Modifier.height(4.dp))
-            Txt("↓ ${Fmt.bytes(it.down, lang)}   ↑ ${Fmt.bytes(it.up, lang)}   ⏱ ${Fmt.hoursMinutes(it.secs, lang)}", size = 11.sp, color = pal.muted, maxLines = 1, ltr = true, modifier = Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Txt("↓ ${Fmt.bytes(it.down, lang)}   ↑ ${Fmt.bytes(it.up, lang)}", size = 11.sp, color = pal.muted, maxLines = 1, ltr = true)
+                Spacer(Modifier.width(10.dp))
+                Ic(R.drawable.ic_l_clock, pal.muted, 11.dp)
+                Spacer(Modifier.width(4.dp))
+                Txt(Fmt.duration(it.secs, lang), size = 11.sp, color = pal.muted, maxLines = 1)
+            }
         }
     }
 }

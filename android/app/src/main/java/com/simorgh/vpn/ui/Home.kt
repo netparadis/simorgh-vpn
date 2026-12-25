@@ -120,6 +120,8 @@ fun HomeScreen() {
             // ---- messages
             Column(Modifier.padding(horizontal = 16.dp)) {
                 AnimatedVisibility(st.errorCode != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { ErrorBanner(st) }
+                // the tunnel is up but nothing comes back through it: tell the user instead of looking "connected"
+                AnimatedVisibility(st.connected && st.delay < 0, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { NoReplyBanner() }
             }
 
             // ---- power button
@@ -222,6 +224,23 @@ private fun ErrorBanner(st: Status) {
         Spacer(Modifier.width(8.dp))
         Box(Modifier.clip(RoundedCornerShape(10.dp)).background(pal.surface2).clickable { Nav.open("logs") }.padding(horizontal = 10.dp, vertical = 6.dp)) {
             Txt(tr("logs"), size = 12.sp, color = pal.text2, weight = FontWeight.Medium, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun NoReplyBanner() {
+    val shape = RoundedCornerShape(16.dp)
+    Row(Modifier.padding(bottom = 10.dp).fillMaxWidth().clip(shape).background(pal.surface).border(1.dp, pal.amber.copy(alpha = 0.45f), shape).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Ic(R.drawable.ic_l_wifi_off, pal.amberText, 20.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Txt(tr("no_reply_title"), size = 13.sp, weight = FontWeight.SemiBold, color = pal.amberText)
+            Txt(tr("no_reply_text"), size = 12.sp, color = pal.muted)
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.clip(RoundedCornerShape(10.dp)).background(pal.surface2).clickable { Nav.go("locations") }.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Txt(tr("nav_locations"), size = 12.sp, color = pal.text2, weight = FontWeight.Medium, maxLines = 1)
         }
     }
 }
