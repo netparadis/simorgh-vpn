@@ -107,14 +107,44 @@ private fun project(lat: Float, lon: Float, v: View, w: Float, cy: Float, d: Flo
     return Offset(w / 2 + x * s * d, cy + y * s * 0.7f * d)
 }
 
+private class Camera(val view: View, val cy: Float)
+
+/**
+ * Chooses zoom and vertical position so that "you", the selected server and its flag pin sit inside
+ * the free band of the screen (between the header and the connect button), whatever the screen size.
+ */
+private fun camera(w: Float, h: Float, d: Float, lon: Float, lat: Float, span: Float, you: FloatArray, sel: FloatArray?, top: Float, bottom: Float, pinH: Float): Camera {
+    val t = if (top > 0f) top else h * 0.16f
+    val b = if (bottom > t + 40 * d) bottom else max(h * 0.5f, t + 40 * d)
+    var k = min(9.5f, max(2.6f, (w / d * 0.56f) / span))
+    var v = View(lon, lat, k)
+    var yYou = project(you[0], you[1], v, w, 0f, d).y
+    var ySel = if (sel != null) project(sel[0], sel[1], v, w, 0f, d).y else yYou
+    val room = (b - t) - pinH - 30 * d
+    val spread = abs(ySel - yYou)
+    if (sel != null && spread > room && room > 20 * d) {
+        // short screen: zoom out until both ends fit
+        k = max(2.2f, k * room / spread)
+        v = View(lon, lat, k)
+        yYou = project(you[0], you[1], v, w, 0f, d).y
+        ySel = project(sel[0], sel[1], v, w, 0f, d).y
+    }
+    val minTop = min(yYou - 14 * d, if (sel != null) ySel - pinH else yYou - 14 * d)
+    val maxBottom = max(yYou, ySel) + 16 * d
+    var cy = (t + b) / 2 - (minTop + maxBottom) / 2
+    if (cy + minTop < t) cy = t - minTop
+    return Camera(v, cy)
+}
+
 /**
  * @param selected country code of the selected config (gets the flag pin and the arc), or null
  * @param state disconnected | connecting | connected | disconnecting
  * @param others country codes of the other configs, shown as quiet dots
- * @param centerFraction vertical position of the map's focus inside the box (0..1)
+ * @param topSafe / bottomSafe window y (px) of the band that is free of other content; read while drawing
+ * @param pinScale size of the flag pin (smaller on short screens)
  */
 @Composable
-fun WorldMap(modifier: Modifier, selected: String?, state: String, others: Set<String>, animate: Boolean, centerFraction: Float = 0.42f) {
+fun WorldMap(modifier: Modifier, selected: String?, state: String, others: Set<String>, animate: Boolean, topSafe: () -> Float, bottomSafe: () -> Float, pinScale: Float = 1f) {
     val ctx = LocalContext.current
     val c = pal
     val dots = remember { MapData.dots(ctx) }
@@ -143,9 +173,10 @@ fun WorldMap(modifier: Modifier, selected: String?, state: String, others: Set<S
             val d = density
             val w = size.width
             val h = size.height
-            val k = min(9.5f, max(2.6f, (w / d * 0.56f) / vSpan.value))
-            val v = View(vLon.value, vLat.value, k)
-            val cy = h * centerFraction
+            val cam = camera(w, h, d, vLon.value, vLat.value, vSpan.value, you, sel, topSafe(), bottomSafe(), 92 * pinScale * d)
+            val v = cam.view
+            val k = v.k
+            val cy = cam.cy
             drawRect(Brush.radialGradient(listOf(c.glowA, Color.Transparent), center = Offset(w * 0.85f, -h * 0.05f), radius = w * 1.1f))
             drawRect(Brush.radialGradient(listOf(c.glowB, Color.Transparent), center = Offset(0f, 0f), radius = w * 0.9f))
             val groups = Array(4) { ArrayList<Offset>(1200) }
@@ -173,9 +204,9 @@ fun WorldMap(modifier: Modifier, selected: String?, state: String, others: Set<S
             val d = density
             val w = size.width
             val h = size.height
-            val k = min(9.5f, max(2.6f, (w / d * 0.56f) / vSpan.value))
-            val v = View(vLon.value, vLat.value, k)
-            val cy = h * centerFraction
+            val cam = camera(w, h, d, vLon.value, vLat.value, vSpan.value, you, sel, topSafe(), bottomSafe(), 92 * pinScale * d)
+            val v = cam.view
+            val cy = cam.cy
             val t = clock.value
             val on = state == "connected"
             val busy = state == "connecting" || state == "disconnecting"
@@ -193,7 +224,7 @@ fun WorldMap(modifier: Modifier, selected: String?, state: String, others: Set<S
             if (sel != null) {
                 val sp = project(sel[0], sel[1], v, w, cy, d)
                 arc(youPt, sp, on, busy, t, blue, c.green, c.amber, c.dark, d)
-                pin(sp, accent, t, flag, c.dark, d)
+                pin(sp, accent, t, flag, c.dark, d * pinScale)
             }
 
             // "you": white dot with a soft pulse

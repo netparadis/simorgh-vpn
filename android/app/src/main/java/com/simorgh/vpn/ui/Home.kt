@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
@@ -85,9 +86,21 @@ fun HomeScreen() {
     val lang = LocalLang.current
     val animate = !App.settings.b("reduceMotion")
     val others = remember(App.profiles) { App.profiles.mapNotNull { it.country }.toSet() }
+    // where the map may put its markers: below the status chip, above the connect button
+    val bandTop = remember { mutableFloatStateOf(0f) }
+    val bandBottom = remember { mutableFloatStateOf(0f) }
+    val bg = pal.bg
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val compact = maxHeight < 640.dp
-        WorldMap(Modifier.fillMaxSize(), selected = sel?.country, state = st.state, others = others, animate = animate, centerFraction = if (compact) 0.27f else 0.31f)
+        val compact = maxHeight < 700.dp
+        WorldMap(Modifier.fillMaxSize(), selected = sel?.country, state = st.state, others = others, animate = animate, topSafe = { bandTop.floatValue }, bottomSafe = { bandBottom.floatValue }, pinScale = if (compact) 0.78f else 1f)
+        // the map fades out behind the lower half, so the texts there stay readable
+        Canvas(Modifier.fillMaxSize()) {
+            val y = bandBottom.floatValue
+            if (y > 0f) {
+                drawRect(Brush.verticalGradient(listOf(Color.Transparent, bg.copy(alpha = 0.94f)), startY = y - 36.dp.toPx(), endY = y + 76.dp.toPx()), topLeft = Offset(0f, y - 36.dp.toPx()), size = Size(size.width, 112.dp.toPx()))
+                drawRect(bg.copy(alpha = 0.94f), topLeft = Offset(0f, y + 76.dp.toPx()), size = Size(size.width, size.height - y - 76.dp.toPx()))
+            }
+        }
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             // ---- header
             Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -101,7 +114,7 @@ fun HomeScreen() {
                     contentAlignment = Alignment.Center
                 ) { Txt(if (lang == "fa") "EN" else "فا", size = 12.sp, weight = FontWeight.Bold, color = pal.text2, align = TextAlign.Center) }
             }
-            StatusChip(st, Modifier.align(Alignment.CenterHorizontally))
+            StatusChip(st, Modifier.align(Alignment.CenterHorizontally).onGloballyPositioned { bandTop.floatValue = it.boundsInRoot().bottom })
             Spacer(Modifier.weight(1f))
 
             // ---- messages
@@ -110,7 +123,7 @@ fun HomeScreen() {
             }
 
             // ---- power button
-            PowerButton(st, animate, Modifier.align(Alignment.CenterHorizontally))
+            PowerButton(st, animate, Modifier.align(Alignment.CenterHorizontally).onGloballyPositioned { bandBottom.floatValue = it.boundsInRoot().top })
             Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
 
             // ---- server, speeds, usage

@@ -80,7 +80,8 @@ fun UsageScreen() {
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Stat(tr("connected_time"), Fmt.hoursMinutes(rep.secs, lang), R.drawable.ic_l_clock)
-                Stat(tr(if (rep.hourly) "total_short" else "daily_avg"), Fmt.bytes(if (rep.hourly) rep.total else rep.perDay, lang).toString(), R.drawable.ic_l_gauge)
+                if (rep.hourly) Stat(tr("configs_used"), Fmt.int(rep.items.size.toLong(), lang), R.drawable.ic_l_layers)
+                else Stat(tr("daily_avg"), Fmt.bytes(rep.perDay, lang).toString(), R.drawable.ic_l_gauge)
                 Stat(tr(if (rep.hourly) "peak_hour" else "peak_day"), if (rep.peak.isEmpty()) "—" else Fmt.digits(rep.peak, lang), R.drawable.ic_l_zap)
             }
             Spacer(Modifier.height(10.dp))

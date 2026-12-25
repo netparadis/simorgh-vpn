@@ -116,7 +116,7 @@ fun Ic(id: Int, tint: Color = pal.text2, size: Dp = 20.dp, modifier: Modifier = 
  */
 @Composable
 fun ValueUnit(value: String, unit: String, valueSize: TextUnit, unitSize: TextUnit, color: Color = pal.text, unitColor: Color = pal.muted, modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = if (isRtl) Arrangement.End else Arrangement.Start) {
+    Row(modifier, horizontalArrangement = Arrangement.Start) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Txt(value, size = valueSize, weight = FontWeight.Bold, color = color, maxLines = 1, ltr = true, align = TextAlign.Left)

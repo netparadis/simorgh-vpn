@@ -184,18 +184,61 @@ class VpnEndToEndTest {
             Thread.sleep(1500)
             waitFor("stable again", 60000) { App.status.connected && App.status.delay != 0 }
 
+            // ---- a subscription served over HTTP: download, parse, merge, refresh
+            val links = listOf(
+                "vless://$uuid@nl1.example.com:443?security=tls&sni=nl1.example.com&type=ws&path=%2F#%F0%9F%87%B3%F0%9F%87%B1%20Amsterdam%2001",
+                "trojan://secret@fi.example.com:443?sni=fi.example.com#Helsinki%20Trojan",
+                "hy2://pw@jp.example.com:8443?sni=jp.example.com#%D8%AA%D9%88%DA%A9%DB%8C%D9%88%20Hysteria"
+            )
+            val body = android.util.Base64.encodeToString(links.joinToString("\n").toByteArray(), android.util.Base64.NO_WRAP)
+            val http = java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
+            var served = 0
+            val serverThread = Thread {
+                try {
+                    while (true) {
+                        http.accept().use { sock ->
+                            val reader = sock.getInputStream().bufferedReader()
+                            while (true) { val line = reader.readLine() ?: break; if (line.isEmpty()) break }
+                            served++
+                            val title = android.util.Base64.encodeToString("اشتراک آزمایشی".toByteArray(), android.util.Base64.NO_WRAP)
+                            val head = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nsubscription-userinfo: upload=1073741824; download=5368709120; total=53687091200; expire=1924992000\r\nprofile-title: base64:$title\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n"
+                            sock.getOutputStream().write((head + body).toByteArray())
+                            sock.getOutputStream().flush()
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }.apply { isDaemon = true; start() }
+            val subUrl = "http://127.0.0.1:${http.localPort}/sub"
+            val added = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.addSub(subUrl, "") }
+            assertTrue("subscription added: ${added.code} ${added.detail}", added.ok)
+            assertEquals("configs from the subscription", 3, added.count)
+            assertEquals("subscription title from the header", "اشتراک آزمایشی", App.subs.single().name)
+            assertEquals("traffic quota from the header", 53687091200L, App.subs.single().total)
+            assertEquals("countries of the new configs", listOf("NL", "FI", "JP"), App.profiles.filter { it.subId != null }.map { it.country })
+            assertEquals("cores chosen for them", listOf("xray", "xray", "singbox"), App.profiles.filter { it.subId != null }.map { it.core })
+            val idsBefore = App.profiles.map { it.id }
+            val upd = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.updateSubs(null) }
+            assertEquals("subscription refreshed", Pair(1, 0), upd)
+            assertEquals("ids are stable across a refresh", idsBefore, App.profiles.map { it.id })
+            assertTrue("subscription was fetched twice", served >= 2)
+            assertEquals("still connected to the manual config", p.id, App.status.profileId)
+            http.close()
+            serverThread.interrupt()
+
             // ---- every screen, while connected
             Logs.add("app", "test: screens")
             main { Nav.go("locations") }; screenshot("04-locations")
             main { Ui.showAdd() }; screenshot("05-add-sheet")
-            main { Ui.addSheet = false; Nav.go("subs") }; screenshot("06-subscriptions-empty")
+            main { Ui.addSheet = false; Nav.go("subs") }; screenshot("06-subscriptions")
             main { Nav.go("settings") }; screenshot("07-settings")
             main { Nav.open("split"); App.setSetting("splitMode", "exclude") }; Thread.sleep(2500); screenshot("08-split-apps")
             main { App.setSetting("splitMode", "off"); Nav.back(); Nav.open("routing") }; screenshot("09-routing")
             main { Nav.back(); Nav.open("advanced") }; screenshot("10-advanced")
             main { Nav.back(); Nav.open("dns") }; screenshot("11-dns")
             main { Nav.back(); Nav.open("usage") }; screenshot("12-usage")
-            main { Nav.back(); Nav.open("logs") }; screenshot("13-logs")
+            main { App.setSetting("logLevel", "info"); Nav.back(); Nav.open("logs") }; Thread.sleep(2500); screenshot("13-logs")
+            main { App.setSetting("logLevel", "warning") }
             main { Nav.back(); Nav.open("about") }; screenshot("14-about")
             waitFor("still connected after the walk-through", 60000) { App.status.connected }
             main { Nav.go("home"); App.setSetting("theme", "light") }; screenshot("15-home-light")
@@ -209,6 +252,7 @@ class VpnEndToEndTest {
             Thread.sleep(2500)
             screenshot("19-small-phone-home")
             main { Nav.go("locations") }; screenshot("20-small-phone-locations")
+            main { Nav.go("settings"); Nav.open("usage") }; screenshot("21-small-phone-usage")
             main { Nav.go("home") }
             shell("wm size reset"); shell("wm density reset")
             Thread.sleep(2000)

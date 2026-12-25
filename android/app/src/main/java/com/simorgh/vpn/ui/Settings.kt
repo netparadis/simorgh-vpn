@@ -374,8 +374,8 @@ fun SplitScreen() {
         val list = apps
         val shown = remember(list, query, system, chosen.size > 0) {
             val q = query.trim().lowercase()
-            (list ?: emptyList()).filter { (system || !it.system || chosen.contains(it.pkg)) && (q.isEmpty() || it.name.lowercase().contains(q) || it.pkg.lowercase().contains(q)) }
-                .sortedWith(compareBy({ !chosen.contains(it.pkg) }, { it.system }, { it.name.lowercase() }))
+            (list ?: emptyList()).filter { (system || !it.hidden || chosen.contains(it.pkg)) && (q.isEmpty() || it.name.lowercase().contains(q) || it.pkg.lowercase().contains(q)) }
+                .sortedWith(compareBy({ !chosen.contains(it.pkg) }, { it.hidden }, { it.name.lowercase() }))
         }
         LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
             item {
@@ -424,6 +424,9 @@ fun SplitScreen() {
 }
 
 // ---------------------------------------------------------------- logs
+private val LOG_VERBOSE = Regex("\\b(INFO|DEBUG|TRACE)\\b|\\[(Info|Debug)\\]")
+private val LOG_ERROR = Regex("error|fatal|failed|panic", RegexOption.IGNORE_CASE)
+private val LOG_WARN = Regex("warn", RegexOption.IGNORE_CASE)
 @Composable
 fun LogsScreen() {
     val lang = LocalLang.current
@@ -432,7 +435,7 @@ fun LogsScreen() {
     val level = App.settings.s("logLevel", "warning")
     val lines = remember(version, level) {
         val quiet = level != "info" && level != "debug"
-        Logs.snapshot().filter { !(quiet && it.src.startsWith("test-")) && !(quiet && Regex("\\b(INFO|DEBUG|TRACE)\\b|\\[(Info|Debug)\\]").containsMatchIn(it.text)) }
+        Logs.snapshot().filter { !(quiet && it.src.startsWith("test-")) && !(quiet && LOG_VERBOSE.containsMatchIn(it.text)) }
     }
     val state = rememberLazyListState()
     LaunchedEffect(lines.size) { if (lines.isNotEmpty()) state.scrollToItem(lines.size - 1) }
@@ -452,7 +455,7 @@ fun LogsScreen() {
         else LazyColumn(Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 12.dp).clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp)).background(pal.surface), state = state, contentPadding = PaddingValues(10.dp)) {
             items(lines.size) { i ->
                 val l = lines[i]
-                val color = when { Regex("error|fatal|failed|panic", RegexOption.IGNORE_CASE).containsMatchIn(l.text) -> pal.redText; Regex("warn", RegexOption.IGNORE_CASE).containsMatchIn(l.text) -> pal.amberText; l.src == "app" -> pal.primary; else -> pal.text2 }
+                val color = when { LOG_ERROR.containsMatchIn(l.text) -> pal.redText; LOG_WARN.containsMatchIn(l.text) -> pal.amberText; l.src == "app" -> pal.primary; else -> pal.text2 }
                 Txt("${fmt.format(Date(l.t))}  ${l.text}", size = 10.5.sp, color = color, mono = true, ltr = true, align = TextAlign.Left, lineHeight = 15.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp))
             }
         }

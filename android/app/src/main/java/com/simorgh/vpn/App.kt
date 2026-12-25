@@ -74,7 +74,8 @@ class Speed(val up: Double = 0.0, val down: Double = 0.0, val totalUp: Long = 0,
 class ImportResult(val added: Int = 0, val dup: Int = 0, val errors: Int = 0, val firstId: String? = null, val subscriptionUrl: String? = null, val firstError: String = "")
 class Outcome(val ok: Boolean, val code: String = "", val detail: String = "", val count: Int = 0)
 class ClipPeek(val kind: String, val count: Int = 0, val name: String = "", val desc: String = "", val country: String? = null, val url: String = "")
-class AppEntry(val pkg: String, val name: String, val system: Boolean)
+/** [hidden]: a system component without a launcher icon; listed only when the user asks for system apps. */
+class AppEntry(val pkg: String, val name: String, val system: Boolean, val hidden: Boolean)
 
 /**
  * The app's single source of truth. It lives as long as the process does, so the VPN keeps
@@ -833,13 +834,12 @@ object App {
             for (ai in pm.getInstalledApplications(0)) {
                 if (ai.packageName == ctx.packageName) continue
                 val system = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                if (system && pm.getLaunchIntentForPackage(ai.packageName) == null) continue
-                out.add(AppEntry(ai.packageName, pm.getApplicationLabel(ai).toString(), system))
+                out.add(AppEntry(ai.packageName, pm.getApplicationLabel(ai).toString(), system, system && pm.getLaunchIntentForPackage(ai.packageName) == null))
             }
         } catch (e: Throwable) {
             Logs.add("app", "list apps failed: ${e.message}")
         }
-        out.sortedWith(compareBy({ it.system }, { it.name.lowercase() }))
+        out.sortedWith(compareBy({ it.hidden }, { it.name.lowercase() }))
     }
 
     fun resetUsage() {
