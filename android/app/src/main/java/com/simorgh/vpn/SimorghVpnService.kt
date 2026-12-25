@@ -9,10 +9,13 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import hev.htproxy.TProxyService
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The VPN itself: device traffic -> TUN -> hev-socks5-tunnel -> local SOCKS port of the
@@ -67,10 +70,14 @@ class SimorghVpnService : VpnService() {
 
     private var tun: ParcelFileDescriptor? = null
     private var process: Process? = null
-    @Volatile private var generation = 0
+    /** Bumped by every start and every shutdown, so late work of an older session can tell it is stale. */
+    private val generation = AtomicInteger(0)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var lastStartId = 0
     @Volatile private var stopping = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         when (intent?.action) {
             ACTION_STOP -> {
                 Thread { shutdown(null, null) }.start()
@@ -79,7 +86,7 @@ class SimorghVpnService : VpnService() {
             ACTION_START -> {
                 val cfg = intent.getStringExtra(EXTRA_CONFIG) ?: return START_NOT_STICKY
                 showNotification(label("connecting"), "")
-                val gen = ++generation
+                val gen = generation.incrementAndGet()
                 Thread { bringUp(cfg, gen) }.start()
             }
             else -> {
@@ -109,7 +116,7 @@ class SimorghVpnService : VpnService() {
                 fail("START_FAILED", Logs.tail("core", 6), gen)
                 return
             }
-            if (gen != generation) return
+            if (gen != generation.get()) return
             emit(JSONObject().put("state", "starting").put("stage", "tun"))
 
             val mtu = cfg.optInt("mtu", 8500)
@@ -156,7 +163,7 @@ class SimorghVpnService : VpnService() {
                 fail("TUN_FAILED", "tunnel library did not start", gen)
                 return
             }
-            if (gen != generation) return
+            if (gen != generation.get()) return
             since = System.currentTimeMillis()
             state = "connected"
             showNotification(label("connected"), cfg.optString("profileName"))
@@ -175,14 +182,14 @@ class SimorghVpnService : VpnService() {
                 p.waitFor()
             } catch (_: Exception) {
             }
-            if (gen == generation && !stopping && state == "connected") {
+            if (gen == generation.get() && !stopping && state == "connected") {
                 shutdown("CORE_EXIT", Logs.tail("core", 6))
             }
         }.apply { isDaemon = true }.start()
     }
 
     private fun fail(code: String, detail: String, gen: Int) {
-        if (gen != generation) return
+        if (gen != generation.get()) return
         shutdown(code, detail)
     }
 
@@ -203,16 +210,22 @@ class SimorghVpnService : VpnService() {
     }
 
     private fun shutdown(code: String?, detail: String?) {
-        generation++
+        val gen = generation.incrementAndGet()
         teardown()
-        state = "idle"; since = 0
-        if (code != null) emit(JSONObject().put("state", "error").put("code", code).put("detail", detail ?: ""))
-        else emit(JSONObject().put("state", "idle"))
-        try {
-            if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
-        } catch (_: Exception) {
+        // Finish on the main thread, where start commands are delivered as well: if a new connection
+        // was requested while this one was being torn down, its service must not be stopped.
+        mainHandler.post {
+            if (generation.get() != gen) return@post
+            state = "idle"; since = 0
+            if (code != null) emit(JSONObject().put("state", "error").put("code", code).put("detail", detail ?: ""))
+            else emit(JSONObject().put("state", "idle"))
+            try {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } catch (_: Exception) {
+            }
+            // stops only if no newer start request is waiting to be delivered
+            stopSelf(lastStartId)
         }
-        stopSelf()
     }
 
     override fun onRevoke() {
@@ -221,7 +234,7 @@ class SimorghVpnService : VpnService() {
 
     override fun onDestroy() {
         if (state != "idle") {
-            generation++
+            generation.incrementAndGet()
             teardown()
             state = "idle"; since = 0
             emit(JSONObject().put("state", "idle"))

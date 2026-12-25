@@ -118,7 +118,7 @@ jobs:
             adb shell settings put global hide_error_dialogs 1
             adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS
             adb shell am instrument -w -r com.simorgh.vpn.test/androidx.test.runner.AndroidJUnitRunner | tee ../android-instrument.txt
-            adb logcat -d -s SIMORGH:E | cut -c1-600 | tail -n 80
+            adb logcat -d -s SIMORGH:I AndroidRuntime:E | cut -c1-600 | tail -n 120
             mkdir -p ../android-shots && adb exec-out run-as com.simorgh.vpn tar -cf - -C /data/data/com.simorgh.vpn/files shots > ../android-shots.tar && tar -xf ../android-shots.tar -C ../android-shots --strip-components=1 || true
             ls -la ../android-shots || true
             grep -q "^OK (" ../android-instrument.txt

@@ -16,6 +16,7 @@ object Logs {
         val clean = ansi.replace(text, "").trimEnd()
         if (clean.isEmpty()) return
         lines.addLast(Line(System.currentTimeMillis(), src, clean))
+        if (src == "app") try { android.util.Log.i("SIMORGH", clean) } catch (_: Throwable) { }
         while (lines.size > 800) lines.removeFirst()
         version++
     }

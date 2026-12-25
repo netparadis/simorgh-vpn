@@ -560,11 +560,13 @@ object App {
                 .put("splitMode", if (apps.length() > 0) s.s("splitMode", "off") else "off").put("splitApps", apps)
             val waiter = CompletableDeferred<VpnEvent>()
             startWaiter = waiter
+            Logs.add("app", "connecting \"${Geo.cleanName(p.s("name"))}\" with ${pick.core}")
             SimorghVpnService.start(ctx, start.toString())
             val ev = withTimeoutOrNull(45000) { waiter.await() }
             if (my != opId) return false
             startWaiter = null
             if (ev == null || ev.state != "connected") {
+                Logs.add("app", "connection failed: ${ev?.state ?: "timeout"} ${ev?.code ?: ""} ${ev?.detail ?: ""}")
                 SimorghVpnService.stop(ctx, true)
                 return fail(ev?.code?.ifEmpty { "START_FAILED" } ?: "START_FAILED", ev?.detail ?: "")
             }

@@ -169,6 +169,7 @@ class VpnEndToEndTest {
             assertTrue("latency test result: ${App.pings[p.id]}", (App.pings[p.id] ?: 0) > 0)
 
             // the VPN is started by the system (Always-on VPN): no activity involved
+            Logs.add("app", "test: system start")
             ctx.startForegroundService(Intent(ctx, SimorghVpnService::class.java))
             waitFor("connected from a system start", 60000) { App.status.connected || App.status.errorCode != null }
             assertTrue("system start: ${App.status}", App.status.connected)
@@ -176,6 +177,7 @@ class VpnEndToEndTest {
 
             // changing a routing setting while connected reconnects by itself
             val since = App.status.since
+            Logs.add("app", "test: settings change while connected")
             main { App.setSetting("blockQuic", true) }
             waitFor("reconnected after a settings change", 60000) { App.status.connected && App.status.since != since }
             main { App.setSetting("blockQuic", false) }
@@ -183,6 +185,7 @@ class VpnEndToEndTest {
             waitFor("stable again", 60000) { App.status.connected && App.status.delay != 0 }
 
             // ---- every screen, while connected
+            Logs.add("app", "test: screens")
             main { Nav.go("locations") }; screenshot("04-locations")
             main { Ui.showAdd() }; screenshot("05-add-sheet")
             main { Ui.addSheet = false; Nav.go("subs") }; screenshot("06-subscriptions-empty")
