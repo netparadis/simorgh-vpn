@@ -432,3 +432,12 @@ html[data-theme='light'] .splash { background: #eef1fb; }
 .u-track i { display: block; height: 100%; border-radius: 6px; background: linear-gradient(90deg, var(--primary), var(--green-2)); }
 .u-item small { display: block; color: var(--muted); font-size: 11px; margin-top: 4px; direction: ltr; text-align: start; }
 [dir='rtl'] .u-item small { text-align: end; }
+
+/* ---- Android WebView ---- */
+html.android .titlebar { display: none; }
+html.android .home-top { padding-top: 14px; } html.android .page-head { padding-top: 18px; }
+html.android body { overscroll-behavior: none; -webkit-user-select: none; }
+html.android .toasts { top: 14px; }
+html.android .nav { bottom: 12px; }
+html.android .app-row { cursor: pointer; }
+html.android ::-webkit-scrollbar { width: 0; height: 0; }

@@ -1,0 +1,143 @@
+name: Android
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'src/**'
+      - 'scripts/**'
+      - 'test/android-main.test.js'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  XRAY_VERSION: v26.12.22
+  SINGBOX_VERSION: v1.14.11
+
+jobs:
+  android:
+    name: Android build, emulator test & signed APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run assets
+      - name: Download desktop cores (geo data + logic tests)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/fetch-cores.js
+      - name: Unit tests
+        run: node test/unit.js
+      - name: Android logic bundle test (real cores, fake native bridge)
+        run: node test/android-main.test.js
+      - name: Web bundle + geo assets
+        run: |
+          node scripts/build-android-www.js
+          mkdir -p android/app/src/main/assets/geo/rule-sets
+          cp cores/geoip.dat cores/geosite.dat android/app/src/main/assets/geo/
+          cp cores/rule-sets/*.srs android/app/src/main/assets/geo/rule-sets/
+          du -sh android/app/src/main/assets/*
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Cache native libraries
+        id: native
+        uses: actions/cache@v4
+        with:
+          path: android/app/src/main/jniLibs
+          key: android-native-${{ env.XRAY_VERSION }}-${{ env.SINGBOX_VERSION }}-${{ hashFiles('scripts/build-android-native.sh') }}
+      - name: Build cores and tunnel library with the NDK
+        if: steps.native.outputs.cache-hit != 'true'
+        run: scripts/build-android-native.sh "arm64-v8a x86_64"
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+      - name: Build signed release APK (arm64-v8a)
+        working-directory: android
+        run: |
+          gradle --no-daemon :app:assembleRelease -Pabi=arm64-v8a
+          V=$(node -p "require('../package.json').version")
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          cp app/build/outputs/apk/release/app-release.apk "../Simorgh-$V-android-arm64-v8a.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "../Simorgh-$V-android-arm64-v8a.apk" | head -8
+          unzip -l "../Simorgh-$V-android-arm64-v8a.apk" | grep -E 'lib/|geo' | head -12
+          ls -la ../Simorgh-*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Simorgh-android-arm64-v8a
+          path: Simorgh-*-android-arm64-v8a.apk
+          compression-level: 0
+      - name: Build debug + test APKs for the emulator (x86_64)
+        working-directory: android
+        run: gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest -Pabi=x86_64
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: End-to-end test on an Android 14 emulator (VPN, both cores)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          working-directory: android
+          script: |
+            adb push test-scripts/simorgh-fetch.sh /data/local/tmp/simorgh-fetch.sh
+            adb shell sh /data/local/tmp/simorgh-fetch.sh
+            adb logcat -c
+            gradle --no-daemon :app:connectedDebugAndroidTest -Pabi=x86_64 || (adb logcat -d -t 400 '*:W' | tail -n 150; adb pull /sdcard/Android/data/com.simorgh.vpn/files/shots ../android-shots; exit 1)
+            adb pull /sdcard/Android/data/com.simorgh.vpn/files/shots ../android-shots || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-test-output
+          path: |
+            android/app/build/reports/androidTests
+            android/app/build/outputs/androidTest-results
+            android-shots
+          if-no-files-found: ignore
+      - name: Publish screenshots to the "screenshots-android" branch
+        if: always() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          [ -d android-shots ] || exit 0
+          mkdir -p /tmp/sb && cp android-shots/*.png /tmp/sb/ 2>/dev/null || exit 0
+          cp -r android/app/build/outputs/androidTest-results /tmp/sb/results 2>/dev/null || true
+          cd /tmp/sb && git init -q -b screenshots-android
+          git config user.name 'github-actions[bot]' && git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A && git commit -q -m "Android screenshots for $GITHUB_SHA"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" screenshots-android
+      - name: Publish APK to the release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v$VERSION"; APK="Simorgh-$VERSION-android-arm64-v8a.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then gh release upload "$TAG" "$APK" --clobber; else gh release create "$TAG" "$APK" --title "Simorgh $VERSION" --notes-file extras/RELEASE-NOTES.md --target "$GITHUB_SHA"; fi

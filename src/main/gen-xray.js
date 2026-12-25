@@ -249,6 +249,14 @@ function buildXray(profile, s, o) {
     ];
   }
   if (profile.protocol !== 'custom' && needsRelay(profile) && o.relayPort) applyRelay(cfg, cfg.outbounds[0], profile, o.relayPort);
+  if (o.dnsHijack) {
+    // Android VPN: answer the apps' plain DNS queries with Xray's own resolver (DoH through the proxy),
+    // so servers without UDP support still resolve names.
+    const remote = String(s.remoteDns || 'https://1.1.1.1/dns-query');
+    cfg.dns = { servers: [/^(local|localhost|system)$/i.test(remote) ? 'localhost' : remote.replace(/^tls:\/\//, 'tcp://').replace(/^udp:\/\//, '')], queryStrategy: s.ipv6 ? 'UseIP' : 'UseIPv4' };
+    cfg.outbounds.push({ tag: 'dns-out', protocol: 'dns' });
+    cfg.routing.rules.unshift({ type: 'field', inboundTag: ['mixed-in'], port: '53', outboundTag: 'dns-out' });
+  }
   if (o.metricsPort) {
     cfg.stats = {};
     cfg.policy = { system: { statsOutboundUplink: true, statsOutboundDownlink: true } };

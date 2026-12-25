@@ -3,6 +3,10 @@ name: Build & Test
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+      - 'test/android-main.test.js'
   workflow_dispatch:
 
 permissions:

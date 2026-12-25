@@ -21,6 +21,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   const profiles = () => S.data.profiles;
   const selected = () => profiles().find((p) => p.id === S.data.selectedId) || null;
   const isWin = () => S.data.platform === 'win32';
+  const isAnd = () => S.data.platform === 'android';
 
   // ---------- helpers ----------
   function flagHtml(code, cls) {
@@ -173,10 +174,10 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     openOverlay(`<div class="sheet"><h2>${t('addConfig')}</h2><p class="sub">${t('addConfigSub')}</p>${clip}
       ${clip ? '' : opt('add-clip', 'clipboard-paste', '', 'pasteClipboard', 'pasteClipboardSub')}
       ${opt('add-sub', 'link', '', 'subLink', 'subLinkSub')}
-      ${opt('add-screen', 'scan-line', 'green', 'scanScreen', 'scanScreenSub')}
-      ${opt('add-qrimg', 'image', 'amber', 'qrImage', 'qrImageSub')}
+      ${isAnd() ? '' : opt('add-screen', 'scan-line', 'green', 'scanScreen', 'scanScreenSub')}
+      ${isAnd() ? '' : opt('add-qrimg', 'image', 'amber', 'qrImage', 'qrImageSub')}
       ${opt('add-manual', 'code', 'orange', 'manual', 'manualSub')}
-      ${opt('add-file', 'folder-open', '', 'fromFile', 'fromFileSub')}</div>`);
+      ${isAnd() ? opt('add-camera', 'scan-line', 'green', 'scanCamera', 'scanCameraSub') : opt('add-file', 'folder-open', '', 'fromFile', 'fromFileSub')}</div>`);
   }
   function openManual() {
     const sc = openOverlay(`<div class="dialog"><h3 style="margin-bottom:12px">${t('manualTitle')}</h3><textarea class="textarea" autofocus placeholder="${esc(t('manualPh'))}"></textarea><div class="actions" style="margin-top:14px"><button class="btn tonal sm" data-x="p" style="margin-inline-end:auto">${ic('clipboard-paste')}${t('paste')}</button><button class="btn ghost sm" data-x="0">${t('cancel')}</button><button class="btn primary sm" data-x="1">${t('import')}</button></div></div>`, true);
@@ -332,7 +333,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       $('#sel').innerHTML = `${flagHtml(sel.country, 'lg')}<div class="sel-main"><div class="sel-cap">${sel.desc ? esc(sel.desc) : t('selectedLocation')}${active && s.core ? ` · ${s.core === 'xray' ? 'Xray' : 'sing-box'}` : ''}</div><div class="sel-name">${esc(locName(sel))}</div><div class="sel-sub">${ms}<bdi style="overflow:hidden;text-overflow:ellipsis">${esc(info)}</bdi></div></div>${ic('chevron-left', 'flip-ltr sel-go')}`;
     }
     const mode = st().mode;
-    $('#modeSeg').innerHTML = [['proxy', 'monitor-smartphone', 'modeProxy'], ['tun', 'network', 'modeTun'], ['manual', 'cable', 'modeManual']].map(([m, i, l]) => `<button class="${mode === m ? 'active' : ''}" data-act="set-mode" data-v="${m}">${ic(i)}${t(l)}</button>`).join('');
+    if (isAnd()) $('#modeSeg').style.display = 'none'; else $('#modeSeg').innerHTML = [['proxy', 'monitor-smartphone', 'modeProxy'], ['tun', 'network', 'modeTun'], ['manual', 'cable', 'modeManual']].map(([m, i, l]) => `<button class="${mode === m ? 'active' : ''}" data-act="set-mode" data-v="${m}">${ic(i)}${t(l)}</button>`).join('');
     updatePill(); updateStats(); updateMap();
   }
 
@@ -447,11 +448,11 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     const onoff = (b) => (b ? t('on') : t('off'));
     $('#v-settings').innerHTML = `<div class="page-head"><h1>${t('settings')}</h1></div><div class="scroll" id="setScroll">
       <div class="group-title" style="margin-top:0">${t('sConnection')}</div><div class="card">
-        <div class="sblock"><div class="lbl"><span class="tile">${ic('waypoints')}</span><div class="srow-main"><b>${t('sMode')}${s.mode === 'tun' ? adminNote : ''}</b><small>${t(s.mode === 'tun' ? 'sModeTunD' : s.mode === 'manual' ? 'sModeManualD' : 'sModeProxyD')}</small></div></div>${segc('mode', [['proxy', t('modeProxy')], ['tun', t('modeTun')], ['manual', t('modeManual')]], s.mode)}</div>
+        ${isAnd() ? '' : `<div class="sblock"><div class="lbl"><span class="tile">${ic('waypoints')}</span><div class="srow-main"><b>${t('sMode')}${s.mode === 'tun' ? adminNote : ''}</b><small>${t(s.mode === 'tun' ? 'sModeTunD' : s.mode === 'manual' ? 'sModeManualD' : 'sModeProxyD')}</small></div></div>${segc('mode', [['proxy', t('modeProxy')], ['tun', t('modeTun')], ['manual', t('modeManual')]], s.mode)}</div>`}
         <div class="sblock"><div class="lbl"><span class="tile green">${ic('cpu')}</span><div class="srow-main"><b>${t('sCore')}</b><small>${t('sCoreD')}</small></div></div>${segc('core', [['auto', t('sCoreAuto')], ['xray', 'Xray'], ['singbox', 'sing-box']], s.core)}</div></div>
       <div class="group-title">${t('sProtection')}</div><div class="card">
-        ${srow('shield', 'red', t('sKill') + (s.killSwitch ? adminNote : ''), t('sKillD'), sw('killSwitch', s.killSwitch))}
-        ${s.killSwitch ? srow('network', '', t('sKsLan'), t('sKsLanD'), sw('ksAllowLan', s.ksAllowLan)) : ''}
+        ${isAnd() ? srow('shield', 'red', t('sKill'), t('sKillAndroid'), chev(), 'data-act="vpn-settings"') : srow('shield', 'red', t('sKill') + (s.killSwitch ? adminNote : ''), t('sKillD'), sw('killSwitch', s.killSwitch))}
+        ${isAnd() ? '' : (s.killSwitch ? srow('network', '', t('sKsLan'), t('sKsLanD'), sw('ksAllowLan', s.ksAllowLan)) : '')}
         ${srow('split', '', t('sSplit'), esc(splitVal), chev(), nav('split'))}</div>
       <div class="group-title">${t('sMore')}</div><div class="card">
         ${srow('route', 'green', t('sRouting'), t('sRoutingD'), chev(), nav('routing'))}
@@ -472,7 +473,16 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   const mini = (key, val, w) => `<input class="mini-input" data-k="${key}" value="${esc(val)}" ${w ? `style="width:${w}px"` : ''}>`;
   function renderSubpage() {
     const el = $('#subpage'); if (!el) return; const s = st(); const p = S.subpage; let h = '';
-    if (p === 'split') {
+    if (p === 'split' && isAnd()) {
+      const chosen = new Set((s.splitApps || []).map((a) => a.pkg));
+      const q = (S.appQuery || '').toLowerCase();
+      const apps = (S.apps || []).filter((a) => !q || (a.name + ' ' + a.pkg).toLowerCase().includes(q)).sort((a, b) => (chosen.has(b.pkg) - chosen.has(a.pkg)) || (a.system - b.system) || a.name.localeCompare(b.name));
+      h = subHead(t('splitTitle')) + `<div class="scroll"><div class="info-box">${ic('info')}<span>${t('splitInfoAndroid')}</span></div>
+        <div class="card"><div class="sblock">${[['off', 'splitModeOff'], ['exclude', 'splitModeExclude'], ['include', 'splitModeInclude']].map(([v, l]) => `<button class="opt" style="padding:8px 4px" data-act="seg" data-k="splitMode" data-v="${v}"><span class="tile ${s.splitMode === v ? 'green' : ''}" style="width:34px;height:34px;border-radius:50%">${s.splitMode === v ? ic('check') : ''}</span><span class="opt-main"><b style="font-size:14px">${t(l)}</b></span></button>`).join('')}</div></div>
+        <label class="search" style="margin:14px 0 10px">${ic('search')}<input id="appQ" placeholder="${esc(t('searchApps'))}" value="${esc(S.appQuery || '')}"></label>
+        <div class="card" id="appList">${S.apps ? (apps.slice(0, 300).map((a) => `<div class="app-row" data-act="app-toggle" data-pkg="${esc(a.pkg)}" data-name="${esc(a.name)}"><span class="tile ${chosen.has(a.pkg) ? 'green' : ''}">${ic(chosen.has(a.pkg) ? 'check' : 'app-window')}</span><div style="flex:1;min-width:0"><div style="font-weight:700;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.name)}</div><small class="ltr" style="color:var(--muted);font-size:10.5px;display:block;overflow:hidden;text-overflow:ellipsis">${esc(a.pkg)}</small></div></div>`).join('') || `<div class="empty" style="padding:26px">${t('nothingFound')}</div>`) : `<div class="empty" style="padding:26px"><span class="spinner" style="display:inline-block"></span></div>`}</div></div>`;
+      if (!S.apps && !S.appsLoading) { S.appsLoading = true; api.invoke('apps:list').then((l) => { S.apps = l || []; S.appsLoading = false; if (S.subpage === 'split') renderSubpage(); }); }
+    } else if (p === 'split') {
       const apps = s.splitApps || [];
       h = subHead(t('splitTitle')) + `<div class="scroll"><div class="info-box">${ic('info')}<span>${t('splitInfo')}</span></div>
         ${s.mode !== 'tun' && s.splitMode !== 'off' ? `<div class="info-box warn">${ic('triangle-alert')}<span>${t('needTun')}</span></div>` : ''}
@@ -493,10 +503,10 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
         ${srow('palette', 'amber', t('sTheme'), '', sel('theme', [['dark', t('themeDark')], ['light', t('themeLight')], ['system', t('themeSystem')]], s.theme))}
         ${srow('bolt', '', t('sMotion'), t('sMotionD'), sw('reduceMotion', s.reduceMotion))}</div>
         <div class="group-title"></div><div class="card">
-        ${srow('rocket', 'green', t('sAutoStart'), '', sw('autoStart', s.autoStart))}
+        ${isAnd() ? '' : srow('rocket', 'green', t('sAutoStart'), '', sw('autoStart', s.autoStart))}
         ${srow('play', 'green', t('sAutoConnect'), t('sAutoConnectD'), sw('autoConnect', s.autoConnect))}
-        ${srow('refresh-cw', '', t('sReconnect'), t('sReconnectD'), sw('autoReconnect', s.autoReconnect))}
-        ${srow('app-window', '', t('sTray'), t('sTrayD'), sw('minimizeToTray', s.minimizeToTray))}
+        ${isAnd() ? '' : srow('refresh-cw', '', t('sReconnect'), t('sReconnectD'), sw('autoReconnect', s.autoReconnect))}
+        ${isAnd() ? '' : srow('app-window', '', t('sTray'), t('sTrayD'), sw('minimizeToTray', s.minimizeToTray))}
         ${srow('layers', 'amber', t('sSubAuto'), '', sel('subAutoUpdateHours', [[0, t('off')], [6, t('everyNh', { n: num(6) })], [12, t('everyNh', { n: num(12) })], [24, t('everyNh', { n: num(24) })]], s.subAutoUpdateHours))}</div></div>`;
     } else if (p === 'rules') {
       const ta = (key, label, color, icon) => `<div class="group-title" style="display:flex;align-items:center;gap:8px"><span class="badge ${color}">${ic(icon)}</span>${t(label)}</div><textarea class="textarea" data-list="${key}" placeholder="${esc(t('rulesPh'))}" style="height:104px">${esc((s[key] || []).join('\n'))}</textarea>`;
@@ -505,19 +515,19 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       h = subHead(t('dnsTitle')) + `<div class="scroll"><label class="field"><span>${t('dnsRemote')}</span><input class="input ltr" data-k="remoteDns" value="${esc(s.remoteDns)}"></label><label class="field"><span>${t('dnsDirect')}</span><input class="input ltr" data-k="directDns" value="${esc(s.directDns)}"></label><div class="info-box">${ic('info')}<span>${t('dnsHint')}</span></div><div class="card">${srow('globe', '', t('sIpv6'), t('sIpv6D'), sw('ipv6', s.ipv6))}</div></div>`;
     } else if (p === 'advanced') {
       h = subHead(t('advTitle')) + `<div class="scroll"><div class="card">
-        ${srow('cable', '', t('aPort'), '', mini('mixedPort', s.mixedPort, 90))}
-        ${srow('network', '', t('aLan'), t('aLanD'), sw('allowLan', s.allowLan))}
+        ${isAnd() ? '' : srow('cable', '', t('aPort'), '', mini('mixedPort', s.mixedPort, 90))}
+        ${isAnd() ? '' : srow('network', '', t('aLan'), t('aLanD'), sw('allowLan', s.allowLan))}
         ${srow('split', 'green', t('aFragment'), t('aFragmentD'), sw('fragment', s.fragment))}
         ${s.fragment ? srow('sliders-horizontal', '', t('aFragLen'), '', mini('fragmentLength', s.fragmentLength, 90)) + srow('timer', '', t('aFragDelay'), '', mini('fragmentDelay', s.fragmentDelay, 90)) : ''}
         ${srow('layers', 'amber', t('aMux'), t('aMuxD'), sw('mux', s.mux))}
         ${srow('eye', '', t('aSniff'), t('aSniffD'), sw('sniffing', s.sniffing))}
         ${srow('badge-check', '', t('aFp'), '', sel('fingerprint', [['', t('aFpAuto')], ['chrome', 'chrome'], ['firefox', 'firefox'], ['safari', 'safari'], ['edge', 'edge'], ['ios', 'ios'], ['android', 'android'], ['random', 'random']], s.fingerprint))}
         ${srow('lock', 'red', t('aInsecure'), t('aInsecureD'), sw('allowInsecure', s.allowInsecure))}</div>
-        <div class="group-title">TUN</div><div class="card">
+        ${isAnd() ? '' : `<div class="group-title">TUN</div><div class="card">
         ${srow('network', '', t('aStack'), '', sel('tunStack', [['mixed', 'mixed'], ['system', 'system'], ['gvisor', 'gvisor']], s.tunStack))}
         ${srow('gauge', '', t('aMtu'), '', mini('tunMtu', s.tunMtu, 90))}
         ${srow('shield-check', 'green', t('aStrict'), t('aStrictD'), sw('strictRoute', s.strictRoute))}
-        ${isWin() ? srow('bolt', 'amber', t('tunRepair'), t('tunRepairD'), `<button class="btn tonal sm" data-act="tun-repair">${t('tunRepairBtn')}</button>`) : ''}</div>
+        ${isWin() ? srow('bolt', 'amber', t('tunRepair'), t('tunRepairD'), `<button class="btn tonal sm" data-act="tun-repair">${t('tunRepairBtn')}</button>`) : ''}</div>`}
         <div class="group-title">${t('ping')}</div><div class="card">
         ${srow('activity', '', t('aPingMode'), '', sel('pingMode', [['real', t('aPingReal')], ['tcp', t('aPingTcp')]], s.pingMode))}
         <div class="sblock"><label class="field" style="margin:0"><span>${t('aTestUrl')}</span><input class="input ltr" data-k="testUrl" value="${esc(s.testUrl)}"></label></div>
@@ -528,13 +538,14 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       const v = S.data.versions || {};
       h = subHead(t('sAbout')) + `<div class="scroll"><div class="about-hero">${LOGO}<h2>${t('appName')}</h2><p>${t('aboutText')}</p></div>
         <div class="card" style="margin-top:14px"><div class="kv"><span>${t('version')}</span><b>${esc(S.data.appVersion)}</b></div><div class="kv"><span>Xray-core</span><b>${esc(v.xray || (S.data.cores.xray ? '…' : t('coreMissing')))}</b></div><div class="kv"><span>sing-box</span><b>${esc(v.singbox || (S.data.cores.singbox ? '…' : t('coreMissing')))}</b></div><div class="kv"><span>${ic(S.data.admin ? 'shield-check' : 'shield-off')}</span><b style="direction:inherit">${t(S.data.admin ? 'adminYes' : 'adminNo')}</b></div></div>
-        <div class="card" style="margin-top:12px">${srow('folder-open', '', t('dataFolder'), `<span class="ltr mono" style="font-size:10.5px;word-break:break-all">${esc(S.data.dataDir)}</span>`, `<button class="btn tonal sm" data-act="open-data">${t('open')}</button>`)}</div>
+        ${isAnd() ? '' : `<div class="card" style="margin-top:12px">${srow('folder-open', '', t('dataFolder'), `<span class="ltr mono" style="font-size:10.5px;word-break:break-all">${esc(S.data.dataDir)}</span>`, `<button class="btn tonal sm" data-act="open-data">${t('open')}</button>`)}</div>`}
         ${!S.data.admin && isWin() ? `<button class="btn tonal block" data-act="relaunch-admin" style="margin-top:12px">${ic('shield-check')}${t('relaunchAdmin')}</button>` : ''}
         <button class="btn danger block" data-act="reset" style="margin-top:12px">${ic('trash-2')}${t('resetAll')}</button>
-        <button class="btn ghost block" data-act="quit" style="margin-top:8px">${ic('power')}${t('quitApp')}</button></div>`;
+        ${isAnd() ? '' : `<button class="btn ghost block" data-act="quit" style="margin-top:8px">${ic('power')}${t('quitApp')}</button>`}</div>`;
     }
     el.innerHTML = h;
     if (p === 'logs') { loadLogs(); }
+    const aq = $('#appQ'); if (aq) aq.addEventListener('input', (e) => { S.appQuery = e.target.value; const pos = e.target.selectionStart; renderSubpage(); const n = $('#appQ'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
   }
   function logLine(l) { const c = /\b(error|fatal|failed)\b/i.test(l.text) ? 'e' : /\bwarn/i.test(l.text) ? 'w' : l.src === 'app' ? 'a' : ''; return `<div class="${c}">${esc(l.text)}</div>`; }
   async function loadLogs() {
@@ -636,6 +647,8 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     lang: async () => { await setS({ language: st().language === 'fa' ? 'en' : 'fa' }); renderAll(); },
     'set-mode': async (el) => { if (st().mode === el.dataset.v) return; await setS({ mode: el.dataset.v }); updateHome(); },
     'ks-release': () => api.invoke('conn:releaseKs'),
+    'vpn-settings': () => api.invoke('vpn:settings'), 'add-camera': async () => reportImport(await api.invoke('import:qrCamera')),
+    'app-toggle': async (el) => { const cur = (st().splitApps || []).slice(); const i = cur.findIndex((a) => a.pkg === el.dataset.pkg); if (i >= 0) cur.splice(i, 1); else cur.push({ pkg: el.dataset.pkg, name: el.dataset.name }); const top = $('#subpage .scroll').scrollTop; await setS({ splitApps: cur, splitMode: st().splitMode === 'off' && cur.length ? 'exclude' : st().splitMode }); renderSubpage(); $('#subpage .scroll').scrollTop = top; },
     usage: () => go('usage'), 'usage-back': () => go(S.prevView || 'home'),
     'usage-range': (el) => { S.usageRange = el.dataset.v; renderUsage(); },
     'usage-menu': (el) => openMenu(el, [
@@ -688,7 +701,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     const el = e.target.closest('[data-act]');
     if (el) { const fn = A[el.dataset.act]; if (fn) { fn(el, e); return; } }
     const row = e.target.closest('.row[data-id]');
-    if (row) selectProfile(row.dataset.id);
+    if (row) selectProfile(row.dataset.id, isAnd() && row.dataset.id === S.data.selectedId && S.status.state === 'disconnected');
   });
   document.addEventListener('dblclick', (e) => { const row = e.target.closest('.row[data-id]'); if (row && !e.target.closest('[data-act]')) selectProfile(row.dataset.id, true); });
   document.addEventListener('change', async (e) => {
@@ -756,6 +769,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     }
   });
 
+  window.__back = () => { if (menuEl) { closeMenu(); return true; } if (overlay) { closeOverlay(); return true; } if (S.subpage) { closeSub(); return true; } if (S.view !== 'home') { go(S.view === 'usage' ? (S.prevView || 'home') : 'home'); return true; } return false; };
   // hooks used by the automated screenshot run
   window.__ui = { go, openAdd, openSub, toast, renderUsage, state: S, onStatus, pushStats(up, down) { S.stats = { up, down, totalUp: 0, totalDown: 0 }; S.hist.up.push(up); S.hist.down.push(down); updateStats(); }, renderAll };
 
