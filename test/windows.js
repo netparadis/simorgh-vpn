@@ -203,33 +203,79 @@ async function main() {
     settings.splitMode = 'off'; settings.splitApps = [];
     await nu.sleep(1000);
 
-    // ---- E. kill switch (TUN mode, so the CI runner itself keeps working while it is armed)
+    // ---- E. kill switch (TUN mode: the CI runner itself keeps working through the tunnel while it is armed)
     const policy0 = await killswitch.readPolicy();
-    const watchdog = setTimeout(() => { killswitch.disable(policy0); }, 90000);
+    const watchdog = setTimeout(() => { killswitch.disable(policy0); }, 240000);
+    const count = async (what) => parseInt((await ps(what)).out.trim(), 10) || 0;
+    const ruleCount = (name) => count(`@(Get-NetFirewallRule -DisplayName '${name}' -ErrorAction SilentlyContinue).Count`);
+    const taskCount = () => count(`@(Get-ScheduledTask -TaskName 'Simorgh KillSwitch*' -ErrorAction SilentlyContinue).Count`);
+    // a fresh lookup through the Windows DNS client (the cache is cleared first)
+    const dnsWorks = async () => (await ps("Clear-DnsClientCache; try { Resolve-DnsName -Name www.gstatic.com -Type A -DnsOnly -ErrorAction Stop | Out-Null; exit 0 } catch { exit 1 }", { timeout: 40000 })).code === 0;
+    const online = async () => { let r = null; for (let i = 0; i < 5; i++) { r = await tryReq(URL204); if (r.status === 204) break; await nu.sleep(1500); } return r; };
+    const crash = async () => { for (const p of engine.procs) { try { p.child.kill(); } catch { /* gone */ } } await nu.sleep(2500); };
     try {
-      settings.mode = 'tun'; settings.core = 'singbox'; settings.killSwitch = true;
-      const st = await engine.connect(profile);
-      ok('kill switch: armed', st.killSwitch === true);
+      // not applied outside TUN mode, and no elevation is asked for there
+      settings.mode = 'proxy'; settings.core = 'xray'; settings.killSwitch = true;
+      ok('kill switch: proxy mode does not need elevation', (await engine.needsAdmin(settings)) === false && engine.ksWanted(settings) === false);
+      let st = await engine.connect(profile);
+      ok('kill switch: not armed in proxy mode', st.killSwitch === false && (await ruleCount(killswitch.PREFIX + '*')) === 0 && JSON.stringify(await killswitch.readPolicy()) === JSON.stringify(policy0));
+      await engine.disconnect();
+
+      settings.mode = 'tun'; settings.core = 'singbox';
+      st = await engine.connect(profile);
+      ok('kill switch: armed', st.killSwitch === true && (await killswitch.isActive()));
       const pol = await killswitch.readPolicy();
       ok('kill switch: outbound policy is Block', pol.length > 0 && pol.every((p) => p.out === 'Block'), JSON.stringify(pol));
-      const rules = await ps(`(Get-NetFirewallRule -DisplayName '${killswitch.PREFIX}*' | Measure-Object).Count`);
-      ok('kill switch: allow rules created', parseInt(rules.out.trim(), 10) >= 4, 'rules ' + rules.out.trim());
-      let r = null; for (let i = 0; i < 4; i++) { r = await tryReq(URL204); if (r.status === 204) break; await nu.sleep(1500); }
+      ok('kill switch: allow rules created', (await ruleCount(killswitch.PREFIX + '*')) >= 4);
+      ok('kill switch: DNS guard rules created', (await ruleCount(killswitch.PREFIX + ' dns*')) === 2 && engine.ksInfo.dnsGuard, JSON.stringify(engine.ksInfo) + ' ' + engine.logs.filter((l) => /kill switch/.test(l.text)).map((l) => l.text).join(' | '));
+      ok('kill switch: restore tasks registered', (await taskCount()) === 2 && engine.ksInfo.tasks, 'tasks ' + (await taskCount()));
+      let r = await online();
       ok('kill switch: traffic flows while connected', r.status === 204, 'status ' + r.status + ' ' + (r.error || ''));
-      // simulate a crash of the core
-      for (const p of engine.procs) { try { p.child.kill(); } catch { /* gone */ } }
-      await nu.sleep(2500);
-      const blocked = await tryReq(URL204, { timeout: 5000 });
+      ok('kill switch: names resolve through the tunnel', await dnsWorks());
+
+      // the core crashes: nothing may leave, not even a DNS query
+      await crash();
+      let blocked = await tryReq(URL204, { timeout: 5000 });
       ok('kill switch: internet blocked after core crash', blocked.status === 0, 'status ' + blocked.status + ' ' + (blocked.error || ''));
+      ok('kill switch: DNS blocked after core crash (no leak to the network resolver)', !(await dnsWorks()));
       ok('kill switch: still reported active', engine.getStatus().killSwitch === true && engine.getStatus().state === 'disconnected');
-      await engine.releaseKillSwitch();
-      await nu.sleep(1500);
-      let back = null; for (let i = 0; i < 4; i++) { back = await tryReq(URL204); if (back.status === 204) break; await nu.sleep(1500); }
-      ok('kill switch: internet restored after release', back.status === 204, 'status ' + back.status);
-      const pol2 = await killswitch.readPolicy();
-      ok('kill switch: firewall policy restored', JSON.stringify(pol2) === JSON.stringify(policy0), JSON.stringify(pol2));
-      const left = await ps(`(Get-NetFirewallRule -DisplayName '${killswitch.PREFIX}*' -ErrorAction SilentlyContinue | Measure-Object).Count`);
-      ok('kill switch: rules removed', parseInt(left.out.trim(), 10) === 0);
+
+      // reconnecting while everything is blocked must work
+      st = await engine.connect(profile);
+      r = await online();
+      ok('kill switch: reconnect while blocked', st.state === 'connected' && st.killSwitch === true && r.status === 204, st.state + ' status ' + r.status);
+
+      // the app is gone (crash, power cut): the scheduled task alone restores the internet
+      await crash();
+      blocked = await tryReq(URL204, { timeout: 5000 });
+      ok('kill switch: blocked again', blocked.status === 0);
+      const t = cp.spawnSync('schtasks.exe', ['/Run', '/TN', killswitch.TASK_RESTORE], { encoding: 'utf8' });
+      let gone = false; for (let i = 0; i < 30 && !gone; i++) { await nu.sleep(700); gone = !(await killswitch.isActive()); }
+      ok('kill switch: restore task releases it without the app', t.status === 0 && gone, 'schtasks ' + t.status + ' ' + String(t.stderr || t.stdout || '').trim().slice(0, 160));
+      ok('kill switch: restore task restored the firewall policy', JSON.stringify(await killswitch.readPolicy()) === JSON.stringify(policy0), JSON.stringify(await killswitch.readPolicy()));
+      ok('kill switch: restore task removed itself', (await taskCount()) === 0, 'tasks ' + (await taskCount()));
+      r = await online();
+      ok('kill switch: internet and DNS back after the task', r.status === 204 && await dnsWorks(), 'status ' + r.status);
+      ok('kill switch: the app notices the released state', (await engine.syncKillSwitch()) === false && engine.getStatus().killSwitch === false);
+
+      // Xray core (TUN through sing-box): arm, use, and a normal disconnect releases everything
+      settings.core = 'xray';
+      st = await engine.connect(profile);
+      r = await online();
+      ok('kill switch (xray): armed and traffic flows', st.killSwitch === true && r.status === 204 && await dnsWorks(), 'status ' + r.status);
+      await engine.disconnect();
+      await nu.sleep(1000);
+      r = await online();
+      ok('kill switch: a normal disconnect restores the internet', r.status === 204 && !(await killswitch.isActive()), 'status ' + r.status);
+      ok('kill switch: firewall policy restored', JSON.stringify(await killswitch.readPolicy()) === JSON.stringify(policy0), JSON.stringify(await killswitch.readPolicy()));
+      ok('kill switch: rules and tasks removed', (await ruleCount(killswitch.PREFIX + '*')) === 0 && (await taskCount()) === 0);
+
+      // turned off while it holds the network: release (verified against the real firewall)
+      settings.core = 'singbox';
+      await engine.connect(profile);
+      await crash();
+      const rel = await engine.releaseKillSwitch();
+      ok('kill switch: manual release', rel.ok === true && !(await killswitch.isActive()) && engine.getStatus().killSwitch === false, JSON.stringify(rel));
     } catch (e) { ok('kill switch', false, e.detail || e.message); dump(); } finally {
       clearTimeout(watchdog); settings.killSwitch = false;
       await engine.disconnect().catch(() => {});

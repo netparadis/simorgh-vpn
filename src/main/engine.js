@@ -146,19 +146,34 @@ class Engine extends EventEmitter {
     return nu.getFreePort();
   }
 
-  /** Requirements check, so the UI can ask for elevation before trying. */
+  /** Requirements check, so the UI can ask for elevation before trying. Only TUN mode needs elevation. */
   async needsAdmin(s) {
     s = s || this.getSettings();
-    if (!isWin) return s.mode === 'tun' && !(await isAdmin());
-    if (s.mode !== 'tun' && !s.killSwitch) return false;
-    return !(await isAdmin());
+    return s.mode === 'tun' && !(await isAdmin());
+  }
+
+  /**
+   * The kill switch belongs to TUN mode: only there does all traffic (and all DNS) pass through the
+   * tunnel, so blocking everything else is both safe and complete. In proxy / port-only mode other
+   * programs are meant to use the network directly, so it is not applied.
+   */
+  ksWanted(s) { return isWin && !!s.killSwitch && s.mode === 'tun'; }
+
+  /** Aligns the remembered state with the real firewall (after a crash, a reboot, or an older version). */
+  async syncKillSwitch() {
+    if (!isWin) return false;
+    const active = await killswitch.isActive().catch(() => !!this.persist.get('ksActive'));
+    if (active !== !!this.persist.get('ksActive')) this.persist.set('ksActive', active);
+    if (!active) this.persist.set('ksPrev', null);
+    if (this.status.killSwitch !== active) this.setStatus({ killSwitch: active });
+    return active;
   }
 
   async connect(profile, opts = {}) {
     const my = ++this.opId;
     if (this.status.state !== 'disconnected') await this.disconnect({ keepKs: true, internal: true });
     if (my !== this.opId) return this.getStatus();
-    const s = this.getSettings();
+    let s = this.getSettings();
     this.userStop = false;
     if (!opts.retry) this.retries = 0;
     this.last = { profile };
@@ -179,6 +194,16 @@ class Engine extends EventEmitter {
       let usedAddrs = []; const triedAddrs = [];
       if (tun) usedAddrs = await tunwin.usedAddresses().catch(() => []);
       if (tun && isWin) await tunwin.cleanupGhosts();
+      // With the kill switch the Windows DNS client is cut off from the physical network, so the cores
+      // must ask the network's resolver themselves for names that are routed "direct".
+      let dnsGuard = false;
+      if (this.ksWanted(s)) {
+        const d = String(s.directDns || '').trim();
+        if (!d || /^(local|localhost|system|auto)$/i.test(d)) {
+          const ip = await killswitch.systemDns().catch(() => null);
+          if (ip) { s = Object.assign({}, s, { directDns: ip }); dnsGuard = true; this.log('app', 'kill switch: direct DNS ' + ip); } else this.log('app', 'kill switch: no DNS server found on the physical network; DNS guard is off');
+        } else dnsGuard = true;
+      }
       let mixedPort = 0;
       for (let i = 0; i < variants.length; i++) {
         try {
@@ -210,13 +235,16 @@ class Engine extends EventEmitter {
         if (r.prev) this.persist.set('sysProxyPrev', r.prev);
         this.sysProxySet = true;
       }
-      if (s.killSwitch && isWin) {
+      if (this.ksWanted(s)) {
         this.setStatus({ stage: 'ks' });
-        if (tun) await killswitch.waitForAdapter(this.tunName || TUN_NAME, 15000);
-        const r = await killswitch.enable({ programs: [this.exe('xray'), this.exe('sing-box')], tunAlias: tun ? (this.tunName || TUN_NAME) : null, allowLan: s.ksAllowLan !== false });
-        if (!r.ok) { const e = new Error('kill switch failed'); e.code = 'KS_FAILED'; e.detail = r.error; throw e; }
-        if (!this.persist.get('ksActive')) this.persist.set('ksPrev', r.prev);
+        await killswitch.waitForAdapter(this.tunName || TUN_NAME, 15000);
+        const keep = this.persist.get('ksActive') ? this.persist.get('ksPrev') : null;
+        const r = await killswitch.enable({ programs: [this.exe('xray'), this.exe('sing-box')], tunAlias: this.tunName || TUN_NAME, allowLan: s.ksAllowLan !== false, blockDns: dnsGuard, prev: keep });
+        if (!r.ok) { this.persist.set('ksActive', false); const e = new Error('kill switch failed'); e.code = 'KS_FAILED'; e.detail = r.error; throw e; }
+        this.persist.set('ksPrev', r.prev);
         this.persist.set('ksActive', true);
+        this.log('app', `kill switch armed (DNS guard ${r.dnsGuard ? 'on' : 'off'}, restore task ${r.tasks ? 'registered' : 'missing'})${r.notes ? ' ' + r.notes : ''}`);
+        this.ksInfo = { dnsGuard: !!r.dnsGuard, tasks: !!r.tasks };
       } else if (this.persist.get('ksActive')) {
         await this.releaseKillSwitch();
       }
@@ -235,7 +263,8 @@ class Engine extends EventEmitter {
   /** Starts the core process(es) for one attempt; resolves with the local proxy port. */
   async startCores(profile, s0, pick, variant, my) {
     const tun = s0.mode === 'tun';
-    const s = Object.assign({}, s0, tun ? { tunMtu: variant.tunMtu, tunStack: variant.tunStack } : {});
+    // strict routing is what keeps Windows from sending DNS (and IPv6) around the tunnel: always on there
+    const s = Object.assign({}, s0, tun ? { tunMtu: variant.tunMtu, tunStack: variant.tunStack } : {}, tun && isWin ? { strictRoute: true } : {});
     this.tunName = tun ? variant.tunName : null;
     if (tun) this.log('app', `TUN adapter ${variant.tunName}, address ${variant.tunAddr4}, mtu ${variant.tunMtu}, stack ${variant.tunStack}`);
       this.setStatus({ stage: 'core' });
@@ -288,10 +317,15 @@ class Engine extends EventEmitter {
     if (releaseKs && this.persist.get('ksActive')) await this.releaseKillSwitch();
   }
 
+  /** Restores normal internet access. Reports failure instead of pretending: { ok, via, error }. */
   async releaseKillSwitch() {
-    await killswitch.disable(this.persist.get('ksPrev'));
-    this.persist.set('ksActive', false); this.persist.set('ksPrev', null);
-    this.setStatus({ killSwitch: false });
+    const r = await killswitch.release(this.persist.get('ksPrev'));
+    if (r.ok) {
+      this.persist.set('ksActive', false); this.persist.set('ksPrev', null);
+      this.log('app', 'kill switch released (' + r.via + ')');
+    } else this.log('app', 'kill switch could not be released: ' + (r.error || ''));
+    this.setStatus({ killSwitch: !r.ok });
+    return r;
   }
 
   async disconnect(opts = {}) {

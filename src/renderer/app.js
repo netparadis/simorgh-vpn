@@ -145,6 +145,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     Object.assign(S.data.settings, patch);
     const r = await api.invoke('settings:set', patch);
     if (r && r.reconnected) { if (r.connect && r.connect.ok) toast('ok', t('reconnected')); else if (r.connect) showConnError(r.connect); }
+    if (r && r.ksRelease) toast(r.ksRelease.ok ? 'ok' : 'err', t(r.ksRelease.ok ? 'ksReleased' : 'ksReleaseFail'));
   }
 
   // ---------- import ----------
@@ -451,8 +452,8 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
         ${isAnd() ? '' : `<div class="sblock"><div class="lbl"><span class="tile">${ic('waypoints')}</span><div class="srow-main"><b>${t('sMode')}${s.mode === 'tun' ? adminNote : ''}</b><small>${t(s.mode === 'tun' ? 'sModeTunD' : s.mode === 'manual' ? 'sModeManualD' : 'sModeProxyD')}</small></div></div>${segc('mode', [['proxy', t('modeProxy')], ['tun', t('modeTun')], ['manual', t('modeManual')]], s.mode)}</div>`}
         <div class="sblock"><div class="lbl"><span class="tile green">${ic('cpu')}</span><div class="srow-main"><b>${t('sCore')}</b><small>${t('sCoreD')}</small></div></div>${segc('core', [['auto', t('sCoreAuto')], ['xray', 'Xray'], ['singbox', 'sing-box']], s.core)}</div></div>
       <div class="group-title">${t('sProtection')}</div><div class="card">
-        ${isAnd() ? srow('shield', 'red', t('sKill'), t('sKillAndroid'), chev(), 'data-act="vpn-settings"') : srow('shield', 'red', t('sKill') + (s.killSwitch ? adminNote : ''), t('sKillD'), sw('killSwitch', s.killSwitch))}
-        ${isAnd() ? '' : (s.killSwitch ? srow('network', '', t('sKsLan'), t('sKsLanD'), sw('ksAllowLan', s.ksAllowLan)) : '')}
+        ${isAnd() ? srow('shield', 'red', t('sKill'), t('sKillAndroid'), chev(), 'data-act="vpn-settings"') : srow('shield', 'red', t('sKill') + (s.killSwitch && s.mode === 'tun' ? adminNote : ''), t(s.mode === 'tun' ? 'sKillD' : 'sKillNeedsTun'), s.mode === 'tun' ? sw('killSwitch', s.killSwitch) : `<button class="btn tonal" data-act="ks-use-tun" style="white-space:nowrap">${t('sKillUseTun')}</button>`)}
+        ${isAnd() ? '' : (s.killSwitch && s.mode === 'tun' ? srow('network', '', t('sKsLan'), t('sKsLanD'), sw('ksAllowLan', s.ksAllowLan)) : '')}
         ${srow('split', '', t('sSplit'), esc(splitVal), chev(), nav('split'))}</div>
       <div class="group-title">${t('sMore')}</div><div class="card">
         ${srow('route', 'green', t('sRouting'), t('sRoutingD'), chev(), nav('routing'))}
@@ -526,7 +527,6 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
         ${isAnd() ? '' : `<div class="group-title">TUN</div><div class="card">
         ${srow('network', '', t('aStack'), '', sel('tunStack', [['mixed', 'mixed'], ['system', 'system'], ['gvisor', 'gvisor']], s.tunStack))}
         ${srow('gauge', '', t('aMtu'), '', mini('tunMtu', s.tunMtu, 90))}
-        ${srow('shield-check', 'green', t('aStrict'), t('aStrictD'), sw('strictRoute', s.strictRoute))}
         ${isWin() ? srow('bolt', 'amber', t('tunRepair'), t('tunRepairD'), `<button class="btn tonal sm" data-act="tun-repair">${t('tunRepairBtn')}</button>`) : ''}</div>`}
         <div class="group-title">${t('ping')}</div><div class="card">
         ${srow('activity', '', t('aPingMode'), '', sel('pingMode', [['real', t('aPingReal')], ['tcp', t('aPingTcp')]], s.pingMode))}
@@ -646,7 +646,8 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     theme: async () => { await setS({ theme: document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' }); renderAll(); },
     lang: async () => { await setS({ language: st().language === 'fa' ? 'en' : 'fa' }); renderAll(); },
     'set-mode': async (el) => { if (st().mode === el.dataset.v) return; await setS({ mode: el.dataset.v }); updateHome(); },
-    'ks-release': () => api.invoke('conn:releaseKs'),
+    'ks-release': async (el) => { if (el) el.disabled = true; toast('info', t('ksReleasing')); const r = await api.invoke('conn:releaseKs') || {}; if (r.ok) toast('ok', t('ksReleased')); else { toast('err', t('ksReleaseFail')); if (el) el.disabled = false; } },
+    'ks-use-tun': async () => { await setS({ mode: 'tun', killSwitch: true }); renderSettingsKeepScroll(); },
     'vpn-settings': () => api.invoke('vpn:settings'), 'add-camera': async () => reportImport(await api.invoke('import:qrCamera')),
     'app-toggle': async (el) => { const cur = (st().splitApps || []).slice(); const i = cur.findIndex((a) => a.pkg === el.dataset.pkg); if (i >= 0) cur.splice(i, 1); else cur.push({ pkg: el.dataset.pkg, name: el.dataset.name }); const top = $('#subpage .scroll').scrollTop; await setS({ splitApps: cur, splitMode: st().splitMode === 'off' && cur.length ? 'exclude' : st().splitMode }); renderSubpage(); $('#subpage .scroll').scrollTop = top; },
     usage: () => go('usage'), 'usage-back': () => go(S.prevView || 'home'),

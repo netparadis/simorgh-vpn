@@ -209,7 +209,8 @@ const handlers = {
     const needs = live.some((k) => k in patch && JSON.stringify(patch[k]) !== JSON.stringify(before[k]));
     const st = engine.getStatus();
     if (needs && st.state === 'connected') { const r = await doConnect(st.profileId); return { ok: true, reconnected: true, connect: r }; }
-    if (needs && st.state === 'disconnected' && st.killSwitch && !store.settings.killSwitch) await engine.releaseKillSwitch();
+    // switched off (or left TUN mode) while it is holding the network: let go
+    if (needs && st.state === 'disconnected' && st.killSwitch && !engine.ksWanted(store.settings)) { const k = await engine.releaseKillSwitch(); return { ok: true, ksRelease: k }; }
     return { ok: true };
   },
   'import:text': importText,
@@ -343,7 +344,7 @@ const handlers = {
   },
   'conn:connect': async (id) => doConnect(id),
   'conn:disconnect': async () => { await engine.disconnect(); return { ok: true }; },
-  'conn:releaseKs': async () => { await engine.releaseKillSwitch(); return { ok: true }; },
+  'conn:releaseKs': async () => engine.releaseKillSwitch(),
   'ping:run': async (ids) => {
     if (pingAbort) pingAbort.aborted = true;
     const signal = { aborted: false }; pingAbort = signal;
@@ -514,6 +515,10 @@ if (!app.requestSingleInstanceLock() && !flag('elevated')) {
     admin = await isAdmin();
     pushData();
     await engine.cleanupStale();
+    // A kill switch left armed by a crash or a power cut must not keep the computer offline:
+    // unless the app is about to connect by itself, opening it restores the internet.
+    const willConnect = (store.settings.autoConnect || flag('connect')) && store.data.profiles.length && engine.ksWanted(store.settings);
+    engine.syncKillSwitch().then((active) => { if (active && !willConnect && engine.getStatus().state === 'disconnected') return engine.releaseKillSwitch(); return null; }).catch(() => {});
     engine.versions().then((v) => { versions = v; pushData(); });
     // older versions could store the user's own country from a mislabelled exit IP: drop those
     for (const p of store.data.profiles) if (!p.countrySrc && p.country && p.country === homeCountry()) p.country = null;
