@@ -29,13 +29,11 @@ object Fmt {
         return Sized(digits(if (i == 0) v.toLong().toString() else num(v), lang), units[i])
     }
 
-    /** Bytes per second shown as bits per second. */
+    /** Transfer speed in bytes per second: "0 KB/s", "512 KB/s", "2.35 MB/s". */
     fun speed(bytesPerSec: Double, lang: String): Sized {
-        val units = listOf("bps", "Kbps", "Mbps", "Gbps")
-        var v = (if (bytesPerSec < 0) 0.0 else bytesPerSec) * 8
-        var i = 0
-        while (v >= 1000 && i < units.size - 1) { v /= 1000; i++ }
-        return Sized(digits(if (i == 0) v.toLong().toString() else num(v), lang), units[i])
+        val b = if (bytesPerSec < 0) 0.0 else bytesPerSec
+        if (b >= 1048576) return Sized(digits(num(b / 1048576), lang), "MB/s")
+        return Sized(digits(Math.round(b / 1024).toString(), lang), "KB/s")
     }
 
     fun clock(totalSecs: Long, lang: String): String {

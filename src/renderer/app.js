@@ -10,7 +10,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ic = (n, cls) => `<svg class="ic ${cls || ''}" viewBox="0 0 24 24">${window.ICONS[n] || ''}</svg>`;
-  const LOGO = '<svg viewBox="0 0 256 256"><defs><linearGradient id="plg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4FB4FF"/><stop offset=".55" stop-color="#2473FF"/><stop offset="1" stop-color="#1A45D6"/></linearGradient><linearGradient id="pls" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><rect x="8" y="8" width="240" height="240" rx="60" fill="url(#plg)"/><rect x="8" y="8" width="240" height="240" rx="60" fill="url(#pls)"/><path d="M97 192V78h42a37 37 0 0 1 0 74H97" fill="none" stroke="#fff" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const LOGO = '<svg viewBox="0 0 256 256"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8090ff"/><stop offset="1" stop-color="#4a3fe0"/></linearGradient></defs><rect rx="62" fill="url(#lg)"/><path d="M58 180C58 106 116 62 200 60c-30 20-50 46-56 78Z" fill="#fff"/><path d="M80 196c14-42 52-66 108-72-26 18-42 40-46 66Z" fill="#fff" opacity=".78"/><path d="M110 206c16-24 40-34 72-36-18 12-26 26-28 40Z" fill="#fff" opacity=".55"/><circle cx="74" cy="200" r="13" fill="#2ee6a6"/></svg>';
 
   const S = {
     data: null, status: { state: 'disconnected' }, view: 'home', filter: 'all', query: '', sortPing: false,
@@ -28,10 +28,11 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     const c = code && window.COUNTRIES[code] ? code.toLowerCase() : null;
     return `<span class="flag ${cls || ''}">${c ? `<img src="assets/flags/${c}.svg" alt="">` : ic('globe')}</span>`;
   }
+  // speeds are shown in bytes per second (KB/s, MB/s), like download managers do
   function fmtSpeed(bytesPerSec) {
-    const bits = bytesPerSec * 8;
-    if (bits >= 1e6) return { v: (bits / 1e6).toFixed(bits >= 1e7 ? 0 : 1), u: 'Mbps' };
-    return { v: Math.round(bits / 1e3), u: 'Kbps' };
+    const b = Math.max(0, bytesPerSec || 0);
+    if (b >= 1048576) { const v = b / 1048576; return { v: v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2), u: 'MB/s' }; }
+    return { v: Math.round(b / 1024), u: 'KB/s' };
   }
   function fmtBytes(b) {
     if (!b) return '0 MB';
@@ -245,8 +246,8 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
         <div class="sel" data-act="go-locations" id="sel"></div>
         <div class="seg home-seg" id="modeSeg"></div>
         <div class="stats">
-          <div class="stat down"><div class="stat-cap">${ic('arrow-down')}${t('download')}</div><div class="stat-val"><span id="dv">0</span><small id="du">Kbps</small></div><svg class="spark" id="spDown" viewBox="0 0 200 34" preserveAspectRatio="none"></svg></div>
-          <div class="stat up"><div class="stat-cap">${ic('arrow-up')}${t('upload')}</div><div class="stat-val"><span id="uv">0</span><small id="uu">Kbps</small></div><svg class="spark" id="spUp" viewBox="0 0 200 34" preserveAspectRatio="none"></svg></div>
+          <div class="stat down"><div class="stat-cap">${ic('arrow-down')}${t('download')}</div><div class="stat-val"><span id="dv">0</span><small id="du">KB/s</small></div><svg class="spark" id="spDown" viewBox="0 0 200 34" preserveAspectRatio="none"></svg></div>
+          <div class="stat up"><div class="stat-cap">${ic('arrow-up')}${t('upload')}</div><div class="stat-val"><span id="uv">0</span><small id="uu">KB/s</small></div><svg class="spark" id="spUp" viewBox="0 0 200 34" preserveAspectRatio="none"></svg></div>
         </div>
         <button class="usage-link rp" data-act="usage">${ic('chart-column')}<span>${t('usage')}</span><b id="usageToday"></b></button>
       </div>`;

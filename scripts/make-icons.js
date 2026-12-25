@@ -1,5 +1,5 @@
 'use strict';
-// Renders the Paradis logo to every size the apps need (Windows exe/tray/taskbar, Android).
+// Renders the app logo to every size the apps need (Windows exe/tray/taskbar, Android).
 // Needs `rsvg-convert` (librsvg2-bin). The output is committed.
 const fs = require('fs');
 const os = require('os');
@@ -9,14 +9,8 @@ const { execFileSync } = require('child_process');
 const root = path.join(__dirname, '..');
 const img = path.join(root, 'src', 'renderer', 'img');
 
-// A white "P" on a blue rounded square. `dot` adds a status light in the corner.
-const GLYPH = '<path d="M97 192V78h42a37 37 0 0 1 0 74H97" fill="none" stroke="#fff" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>';
-const logo = (dot) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4FB4FF"/><stop offset=".55" stop-color="#2473FF"/><stop offset="1" stop-color="#1A45D6"/></linearGradient>
-<linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
-<rect x="8" y="8" width="240" height="240" rx="60" fill="url(#g)"/><rect x="8" y="8" width="240" height="240" rx="60" fill="url(#s)"/>
-${GLYPH}
-${dot ? `<circle cx="198" cy="198" r="50" fill="#0B1020"/><circle cx="198" cy="198" r="38" fill="${dot}"/>` : ''}</svg>`;
+// The Simorgh feather on its violet rounded square. `dot` adds a status light in the corner.
+const logo = (dot) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8090ff"/><stop offset="1" stop-color="#4a3fe0"/></linearGradient></defs><rect width="256" height="256" rx="62" fill="url(#lg)"/><path d="M58 180C58 106 116 62 200 60c-30 20-50 46-56 78Z" fill="#fff"/><path d="M80 196c14-42 52-66 108-72-26 18-42 40-46 66Z" fill="#fff" opacity=".78"/><path d="M110 206c16-24 40-34 72-36-18 12-26 26-28 40Z" fill="#fff" opacity=".55"/>${dot ? `<circle cx="198" cy="198" r="50" fill="#0B1020"/><circle cx="198" cy="198" r="38" fill="${dot}"/>` : '<circle cx="74" cy="200" r="13" fill="#2ee6a6"/>'}</svg>`;
 const light = (color) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><circle cx="32" cy="32" r="30" fill="#fff"/><circle cx="32" cy="32" r="24" fill="${color}"/></svg>`;
 const GREEN = '#17C964'; const RED = '#F0364F'; const AMBER = '#F5A524';
 
@@ -48,10 +42,6 @@ for (const [name, color] of [['on', GREEN], ['off', RED], ['busy', AMBER]]) {
 // Android launcher icon and the monochrome notification icon
 const res = path.join(root, 'android', 'app', 'src', 'main', 'res');
 fs.writeFileSync(path.join(res, 'mipmap-xxxhdpi', 'ic_launcher.png'), png(logo(), 192));
-fs.writeFileSync(path.join(res, 'drawable', 'ic_notif.xml'), `<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="256" android:viewportHeight="256">
-    <path android:pathData="M97,206V64h46a44,44 0 0,1 0,88H97" android:strokeColor="#FFFFFFFF" android:strokeWidth="34" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
-</vector>
-`);
 // the same mark for the in-app header (inline SVG)
 fs.writeFileSync(path.join(img, 'logo.svg'), logo());
 console.log('icons written');
