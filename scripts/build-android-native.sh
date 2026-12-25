@@ -27,7 +27,7 @@ for ABI in $ABIS; do
   esac
   mkdir -p "$OUT/$ABI"
   echo "== xray ($ABI)"
-  (cd "$WORK/xray" && CGO_ENABLED=1 GOOS=android GOARCH=$GOARCH CC="$CC" go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o "$OUT/$ABI/libxray.so" ./main)
+  (cd "$WORK/xray" && CGO_ENABLED=1 GOOS=android GOARCH=$GOARCH CC="$CC" go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -checklinkname=0" -o "$OUT/$ABI/libxray.so" ./main)
   echo "== sing-box ($ABI)"
   (cd "$WORK/sing-box" && CGO_ENABLED=1 GOOS=android GOARCH=$GOARCH CC="$CC" go build -trimpath -buildvcs=false \
      -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_clash_api,badlinkname,tfogo_checklinkname0" \
