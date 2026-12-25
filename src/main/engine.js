@@ -220,11 +220,13 @@ class Engine extends EventEmitter {
       if (mixedPort === -1) return this.getStatus();
       if (my !== this.opId) return this.getStatus();
       if (s.mode === 'proxy') {
+        this.setStatus({ stage: 'proxy' });
         const r = await sysproxy.set(mixedPort);
         if (r.prev) this.persist.set('sysProxyPrev', r.prev);
         this.sysProxySet = true;
       }
       if (s.killSwitch && isWin) {
+        this.setStatus({ stage: 'ks' });
         if (tun) await killswitch.waitForAdapter(this.tunName || TUN_NAME, 15000);
         const r = await killswitch.enable({ programs: [this.exe('xray'), this.exe('sing-box')], tunAlias: tun ? (this.tunName || TUN_NAME) : null, allowLan: s.ksAllowLan !== false });
         if (!r.ok) { const e = new Error('kill switch failed'); e.code = 'KS_FAILED'; e.detail = r.error; throw e; }
@@ -251,6 +253,7 @@ class Engine extends EventEmitter {
     const s = Object.assign({}, s0, tun ? { tunMtu: variant.tunMtu, tunStack: variant.tunStack } : {});
     this.tunName = tun ? variant.tunName : null;
     if (tun) this.log('app', `TUN adapter ${variant.tunName}, address ${variant.tunAddr4}, mtu ${variant.tunMtu}, stack ${variant.tunStack}`);
+      this.setStatus({ stage: 'core' });
       const mixedPort = await this.pickPort(s.mixedPort || 10808);
       const [apiPort, relayPort, clash2] = await nu.getFreePorts(3);
       const directProcesses = [...this.coreNames(), this.ctx.appExeName].filter(Boolean);
@@ -277,6 +280,7 @@ class Engine extends EventEmitter {
       if (my !== this.opId) return -1;
       if (!up) { const rec = mainRec.exited ? mainRec : (tunRec && tunRec.exited ? tunRec : mainRec); const e = new Error('core failed to start'); e.code = (tunRec && tunRec.exited) ? 'TUN_FAILED' : 'START_FAILED'; e.detail = rec.tail.slice(-5).join('\n'); throw e; }
       if (tunRec) {
+        this.setStatus({ stage: 'tun' });
         const end = Date.now() + 45000; const t0 = Date.now();
         while (!tunRec.started && !tunRec.exited && Date.now() < end) {
           await nu.sleep(150);
@@ -330,7 +334,7 @@ class Engine extends EventEmitter {
           const j = JSON.parse(r.body.toString('utf8'));
           const ob = (j.stats && j.stats.outbound) || {};
           up = 0; down = 0;
-          for (const k of Object.keys(ob)) { if (k === 'proxy' || k === 'direct') { up += ob[k].uplink || 0; down += ob[k].downlink || 0; } }
+          if (ob.proxy) { up = ob.proxy.uplink || 0; down = ob.proxy.downlink || 0; }
         } else {
           const r = await nu.request(`http://127.0.0.1:${this.statsSrc.port}/connections`, { timeout: 1500 });
           const j = JSON.parse(r.body.toString('utf8'));

@@ -138,7 +138,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   async function selectProfile(id, connectNow) {
     const r = await api.invoke('profiles:select', id);
     if (r && r.ok === false && r.code) { showConnError(r); return; }
-    if (connectNow && S.status.state === 'disconnected') { const x = await api.invoke('conn:connect', id); if (x && !x.ok) showConnError(x); }
+    if (connectNow) { go('home'); if (S.status.state === 'disconnected') { const x = await api.invoke('conn:connect', id); if (x && !x.ok) showConnError(x); } }
   }
   async function setS(patch) {
     Object.assign(S.data.settings, patch);
@@ -237,7 +237,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       <div class="home-spacer"></div>
       <div class="home-card" id="homeCard">
         <div class="power-wrap" id="powerWrap">
-          <svg class="power-ring" viewBox="0 0 148 148"><circle class="ticks" cx="74" cy="74" r="71"/><circle class="track" cx="74" cy="74" r="64"/><circle class="prog" cx="74" cy="74" r="64" style="stroke-dasharray:402;"/></svg>
+          <svg class="power-ring" viewBox="0 0 148 148"><circle class="track" cx="74" cy="74" r="64"/><circle class="prog" cx="74" cy="74" r="64" style="stroke-dasharray:402;"/></svg>
           <button class="power rp" data-act="toggle" id="power">${ic('power')}<span id="powerLbl"></span></button>
         </div>
         <div class="sel" data-act="go-locations" id="sel"></div>
@@ -246,6 +246,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
           <div class="stat down"><div class="stat-cap">${ic('arrow-down')}${t('download')}</div><div class="stat-val"><span id="dv">0</span><small id="du">Kbps</small></div><svg class="spark" id="spDown" viewBox="0 0 200 34" preserveAspectRatio="none"></svg></div>
           <div class="stat up"><div class="stat-cap">${ic('arrow-up')}${t('upload')}</div><div class="stat-val"><span id="uv">0</span><small id="uu">Kbps</small></div><svg class="spark" id="spUp" viewBox="0 0 200 34" preserveAspectRatio="none"></svg></div>
         </div>
+        <button class="usage-link rp" data-act="usage">${ic('chart-column')}<span>${t('usage')}</span><b id="usageToday"></b></button>
       </div>`;
     S.map = new window.WorldMap($('#map'), $('#mapLabel'));
     S.map.onPick = (code) => { const list = profiles().filter((p) => p.country === code && p.supported); if (!list.length) return; list.sort((a, b) => ((a.ping > 0 ? a.ping : 9e9) - (b.ping > 0 ? b.ping : 9e9))); selectProfile(list[0].id); };
@@ -309,7 +310,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       const ip = s.ipInfo ? `<span class="sep"></span><span class="ipv ltr" data-act="copy-ip" style="cursor:pointer" title="${t('copyLink')}">${esc(s.ipInfo.ip)}</span>` : '';
       pill.innerHTML = `${ic('shield-check')}<span class="timer ltr" id="timer">${fmtTimer(Date.now() - s.since)}</span>${ip}`;
     } else if (s.state === 'connecting' || s.state === 'disconnecting') {
-      pill.className = 'pill busy'; pill.innerHTML = `<span class="spinner" style="border-top-color:var(--amber)"></span><span>${s.state === 'connecting' && s.attempt > 1 ? t('tunRetry', { n: num(s.attempt) }) : t(s.state)}</span>`;
+      pill.className = 'pill busy'; pill.innerHTML = `<span class="spinner" style="border-top-color:var(--amber)"></span><span>${s.state === 'connecting' && s.attempt > 1 ? t('tunRetry', { n: num(s.attempt) }) : s.state === 'connecting' && s.stage ? t('stage_' + s.stage) : t(s.state)}</span>`;
     } else { pill.className = 'pill off'; pill.innerHTML = `<span class="dot"></span><span>${t('notProtected')}</span>`; }
     const kb = $('#ksBanner');
     if (kb) kb.innerHTML = s.killSwitch && s.state === 'disconnected' ? `<div class="ks-banner">${ic('shield-alert')}<span>${t('ksBlocked')}</span><button class="btn" data-act="ks-release">${t('ksRelease')}</button></div>` : '';
@@ -379,13 +380,16 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     $('#chips').innerHTML = chips.length > 1 ? chips.map(([k, l]) => `<button class="chip ${S.filter === k ? 'active' : ''}" data-act="filter" data-v="${esc(k)}">${esc(l)}</button>`).join('') : '';
     $('#chips').style.display = chips.length > 1 ? '' : 'none';
     const pa = $('#pingAll');
-    pa.className = 'head-btn rp' + (S.pingRunning ? ' busy' : ''); pa.innerHTML = S.pingRunning ? `<span class="spinner" style="border-top-color:var(--amber)"></span>${t('stop')}` : `${ic('activity')}${t('pingAll')}`;
+    pa.className = 'head-btn rp' + (S.pingRunning ? ' busy' : ''); pa.innerHTML = S.pingRunning ? `<span class="spinner" style="border-top-color:var(--amber)"></span><span id="pingProg">${t('stop')}${S.pingTotal ? ' · ' + t('pingProgress', { a: num(S.pingTotal - S.pinging.size), b: num(S.pingTotal) }) : ''}</span>` : `${ic('activity')}${t('pingAll')}`;
     const list = filtered();
     if (!profiles().length) { wrap.innerHTML = `<div class="empty"><div class="em-ic">${ic('earth')}</div><b>${t('emptyListTitle')}</b>${t('emptyListSub')}<br><button class="btn primary" data-act="add">${ic('plus')}${t('addConfig')}</button></div>`; return; }
     if (!list.length) { wrap.innerHTML = `<div class="empty"><div class="em-ic">${ic('search')}</div><b>${t('nothingFound')}</b></div>`; return; }
     const top = wrap.scrollTop;
-    wrap.innerHTML = `<div class="list">${list.slice(0, 600).map(rowHtml).join('')}</div><div class="count-note">${t('nConfigs', { n: num(list.length) })}</div>`;
+    S.listAll = list; S.listShown = Math.min(list.length, Math.max(80, S.listShown && S.listKey === S.filter + '|' + S.query ? S.listShown : 80));
+    S.listKey = S.filter + '|' + S.query;
+    wrap.innerHTML = `<div class="list" id="rows">${list.slice(0, S.listShown).map(rowHtml).join('')}</div><div class="count-note">${t('nConfigs', { n: num(list.length) })}</div>`;
     wrap.scrollTop = top;
+    if (!wrap._more) { wrap._more = true; wrap.addEventListener('scroll', () => { if (S.listAll && S.listShown < S.listAll.length && wrap.scrollTop + wrap.clientHeight > wrap.scrollHeight - 900) { const next = S.listAll.slice(S.listShown, S.listShown + 80); S.listShown += next.length; const rows = $('#rows'); if (rows) rows.insertAdjacentHTML('beforeend', next.map(rowHtml).join('')); } }, { passive: true }); }
   }
   function rowMenu(btn) {
     const id = btn.closest('.row').dataset.id; const p = profiles().find((x) => x.id === id); if (!p) return;
@@ -454,6 +458,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
         ${srow('globe', '', t('sDns'), t('sDnsD'), chev(), nav('dns'))}
         ${srow('sliders-horizontal', 'orange', t('sAdvanced'), t('sAdvancedD'), chev(), nav('advanced'))}
         ${srow('palette', 'amber', t('sApp'), t('sAppD'), chev(), nav('app'))}
+        ${srow('chart-column', 'green', t('usage'), '', chev(), 'data-act="usage"')}
         ${srow('terminal', '', t('sLogs'), t('sLogsD'), chev(), nav('logs'))}
         ${srow('info', '', t('sAbout'), `${t('version')} ${esc(S.data.appVersion)}`, chev(), nav('about'))}</div>
       </div><div class="subpage" id="subpage"></div>`;
@@ -539,6 +544,64 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     const sc = box.parentElement; sc.scrollTop = sc.scrollHeight;
   }
 
+  // ---------- USAGE REPORT ----------
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const dKey = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  function fmtDur(secs) { const h = Math.floor(secs / 3600); const m = Math.floor((secs % 3600) / 60); return num(`${h}:${pad2(m)}`); }
+  function splitBytes(b) { if (b >= 2 ** 30) return [(b / 2 ** 30).toFixed(2), 'GB']; if (b >= 2 ** 20) return [(b / 2 ** 20).toFixed(1), 'MB']; return [String(Math.round(b / 1024)), 'KB']; }
+  const fb = (b) => { const [v, u] = splitBytes(b); return `${num(v)} ${u}`; };
+  function usageRange(U, range) {
+    const now = new Date(U.now); const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const dayAt = (off) => new Date(today.getTime() - off * 86400000 + 43200000);
+    let days = []; let prev = [];
+    if (range === 'today') { days = [0]; prev = [1]; } else if (range === 'yesterday') { days = [1]; prev = [2]; } else if (range === '7') { days = [6, 5, 4, 3, 2, 1, 0]; prev = [13, 12, 11, 10, 9, 8, 7]; } else if (range === '30') { for (let i = 29; i >= 0; i--) days.push(i); for (let i = 59; i >= 30; i--) prev.push(i); }
+    const sum = { up: 0, down: 0, secs: 0, by: {} }; const bars = [];
+    const addDay = (key, into) => { const d = U.days[key]; if (!d) return; into.up += d.up; into.down += d.down; into.secs += d.secs || 0; if (into.by) for (const id of Object.keys(d.by || {})) { const b = into.by[id] || (into.by[id] = { up: 0, down: 0, secs: 0 }); b.up += d.by[id].up; b.down += d.by[id].down; b.secs += d.by[id].secs || 0; } };
+    let prevSum = null;
+    if (range === 'all') {
+      const keys = Object.keys(U.days).sort(); for (const k of keys) addDay(k, sum);
+      const months = {}; for (const k of keys) { const m = k.slice(0, 7); const x = months[m] || (months[m] = { up: 0, down: 0 }); x.up += U.days[k].up; x.down += U.days[k].down; }
+      for (const m of Object.keys(months).sort().slice(-12)) bars.push({ label: m, up: months[m].up, down: months[m].down });
+    } else {
+      for (const off of days) addDay(dKey(dayAt(off)), sum);
+      prevSum = { up: 0, down: 0, secs: 0 }; for (const off of prev) addDay(dKey(dayAt(off)), prevSum);
+      if (days.length === 1) { const k = dKey(dayAt(days[0])); for (let h = 0; h < 24; h++) { const x = U.hours[`${k}T${pad2(h)}`] || { up: 0, down: 0 }; bars.push({ label: `${pad2(h)}:00`, up: x.up, down: x.down }); } } else for (const off of days) { const k = dKey(dayAt(off)); const x = U.days[k] || { up: 0, down: 0 }; bars.push({ label: k.slice(5), up: x.up, down: x.down }); }
+    }
+    return { sum, prevSum, bars, nDays: range === 'all' ? Math.max(1, Object.keys(U.days).length) : days.length };
+  }
+  async function renderUsage() {
+    const el = $('#v-usage');
+    const U = await api.invoke('usage:get'); if (!U) return;
+    S.usage = U; const range = S.usageRange || 'today';
+    const R = usageRange(U, range); const total = R.sum.up + R.sum.down; const [tv, tu] = splitBytes(total);
+    let delta = '';
+    if (R.prevSum) { const pt = R.prevSum.up + R.prevSum.down; if (pt > 0 && total > 0) { const pc = Math.round(((total - pt) / pt) * 100); delta = `<span class="u-delta">${pc >= 0 ? '▲' : '▼'} ${num(Math.abs(pc))}٪ ${t('uVsPrev')}</span>`; } }
+    const max = Math.max(1, ...R.bars.map((b) => b.up + b.down));
+    const peak = R.bars.reduce((a, b) => ((b.up + b.down) > (a.up + a.down) ? b : a), { up: 0, down: 0, label: '' });
+    const bars = R.bars.map((b, i) => { const tt = b.up + b.down; const hd = (b.down / max) * 100; const hu = (b.up / max) * 100; return `<div class="u-bar ${tt ? '' : 'zero'}" data-i="${i}">${tt ? `<i class="u" style="height:${Math.max(hu, b.up ? 1.5 : 0)}%"></i><i class="d" style="height:${Math.max(hd, b.down ? 1.5 : 0)}%"></i>` : ''}</div>`; }).join('');
+    const axis = R.bars.length ? [R.bars[0].label, R.bars[Math.floor(R.bars.length / 2)].label, R.bars[R.bars.length - 1].label] : [];
+    const items = Object.entries(R.sum.by).map(([id, v]) => ({ id, v, tot: v.up + v.down })).filter((x) => x.tot > 0).sort((a, b) => b.tot - a.tot).slice(0, 40);
+    const src = range === 'all' ? Object.entries(U.profiles).map(([id, v]) => ({ id, v, tot: v.up + v.down })).filter((x) => x.tot > 0).sort((a, b) => b.tot - a.tot).slice(0, 40) : items;
+    const top = src.length ? src[0].tot : 1;
+    const list = src.map((x) => { const meta = U.names[x.id] || U.profiles[x.id] || {}; const gone = !U.names[x.id]; const nm = meta.name || t('uDeleted'); const sess = (U.profiles[x.id] && range === 'all') ? ` · ${num(U.profiles[x.id].sessions || 0)}× ` : ''; return `<div class="u-item">${flagHtml(meta.country, 'sm')}<div class="u-item-main"><div class="u-item-top"><span style="${gone ? 'opacity:.6' : ''}">${esc(nm)}</span><b>${fb(x.tot)}</b></div><div class="u-track"><i style="width:${Math.max(2, (x.tot / top) * 100)}%"></i></div><small>↓ ${fb(x.v.down)}  ↑ ${fb(x.v.up)}  ·  ${fmtDur(x.v.secs || 0)}${sess}  ·  ${num(total ? Math.round((x.tot / total) * 100) : 0)}%</small></div></div>`; }).join('');
+    const top0 = $('#v-usage .scroll') ? $('#v-usage .scroll').scrollTop : 0;
+    el.innerHTML = `<div class="page-head sub"><button class="icon-btn surface" data-act="usage-back">${ic('chevron-right', 'flip-ltr')}</button><h1>${t('usage')}</h1><button class="head-btn icon" data-act="usage-menu">${ic('ellipsis-vertical')}</button></div>
+      <div class="scroll">${segc('usageRange', [['today', t('uToday')], ['yesterday', t('uYesterday')], ['7', t('u7')], ['30', t('u30')], ['all', t('uAll')]], range).replace(/data-act="seg"/g, 'data-act="usage-range"')}
+      <div class="u-hero"><div class="cap"><span>${t('uTotal')}</span>${delta}</div><div class="big"><span>${num(tv)}</span><small>${tu}</small></div>
+        <div class="u-split"><div><span>${ic('arrow-down')}${t('download')}</span><b>${fb(R.sum.down)}</b></div><div><span>${ic('arrow-up')}${t('upload')}</span><b>${fb(R.sum.up)}</b></div></div></div>
+      <div class="u-tiles"><div class="u-tile"><span>${t('uTime')}</span><b>${fmtDur(R.sum.secs)}</b></div><div class="u-tile"><span>${t('uAvg')}</span><b>${fb(total / R.nDays)}</b></div><div class="u-tile"><span>${t('uPeak')}</span><b>${peak.up + peak.down ? esc(peak.label) : '—'}</b></div></div>
+      ${total ? `<div class="u-chart"><h4><span>${t(R.bars.length === 24 ? 'uChartHour' : 'uChartDay')}</span><small>max ${fb(max)}</small></h4><div class="u-bars" id="uBars">${bars}</div><div class="u-axis">${axis.map((a) => `<span>${esc(a)}</span>`).join('')}</div><div class="u-tip" id="uTip"></div><div class="u-legend"><span><i style="background:var(--green-2)"></i>${t('download')}</span><span><i style="background:var(--primary)"></i>${t('upload')}</span></div></div>
+      <div class="u-list"><h4>${t('uByConfig')}</h4>${list || `<div class="empty" style="padding:18px">${t('uEmpty')}</div>`}</div>` : `<div class="empty"><div class="em-ic">${ic('chart-column')}</div><b>${t('uEmpty')}</b></div>`}</div>`;
+    if ($('#v-usage .scroll')) $('#v-usage .scroll').scrollTop = top0;
+    const ub = $('#uBars'); if (ub) ub.addEventListener('mousemove', (e) => { const b = e.target.closest('.u-bar'); const tip = $('#uTip'); if (!b || !tip) return; const x = R.bars[Number(b.dataset.i)]; tip.textContent = `${x.label}   ↓ ${fb(x.down)}   ↑ ${fb(x.up)}`; });
+  }
+  async function updateUsageToday() {
+    const el = $('#usageToday'); if (!el) return;
+    const U = await window.api.invoke('usage:get').catch(() => null); if (!U) return;
+    const d = U.days[dKey(new Date(U.now))]; el.textContent = d && (d.up + d.down) > 0 ? fb(d.up + d.down) : '';
+  }
+  function hideSplash() { const sp = $('#splash'); if (sp) sp.classList.add('done'); }
+
   // ---------- navigation ----------
   function renderNav() {
     const items = [['home', 'house'], ['locations', 'earth'], ['subs', 'layers'], ['settings', 'sliders-horizontal']];
@@ -548,7 +611,9 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     S.view = view; closeMenu();
     $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'v-' + view));
     renderNav();
+    if (view !== 'usage') S.prevView = view;
     if (view === 'locations') renderLocations(); if (view === 'subs') renderSubs(); if (view === 'settings') { S.subpage = null; renderSettings(); }
+    if (view === 'usage') renderUsage();
     if (view === 'home') { updateHome(); layoutMap(); if (S.map) S.map.start(); } else if (S.map) S.map.stop();
   }
   function applyChrome() {
@@ -571,6 +636,13 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     lang: async () => { await setS({ language: st().language === 'fa' ? 'en' : 'fa' }); renderAll(); },
     'set-mode': async (el) => { if (st().mode === el.dataset.v) return; await setS({ mode: el.dataset.v }); updateHome(); },
     'ks-release': () => api.invoke('conn:releaseKs'),
+    usage: () => go('usage'), 'usage-back': () => go(S.prevView || 'home'),
+    'usage-range': (el) => { S.usageRange = el.dataset.v; renderUsage(); },
+    'usage-menu': (el) => openMenu(el, [
+      { k: 'e', icon: 'file-down', label: t('uExport'), fn: async () => { const r = await api.invoke('usage:export'); if (r && r.ok) toast('ok', t('uSaved'), r.path); } },
+      '-',
+      { k: 'r', icon: 'trash-2', label: t('uReset'), danger: true, fn: async () => { if (await confirmDlg(t('uResetQ'), t('delete'), true)) { await api.invoke('usage:reset'); renderUsage(); } } },
+    ]),
     'copy-ip': async () => { if (S.status.ipInfo) { await api.invoke('clipboard:write', S.status.ipInfo.ip); toast('ok', t('copied'), S.status.ipInfo.ip); } },
     'tun-repair': async () => { if (!(await confirmDlg(t('tunRepairQ'), t('tunRepair')))) return; toast('info', t('tunRepairing')); const x = await api.invoke('tun:repair'); if (x && x.ok) toast('ok', t('tunRepaired')); else toast('err', t('eERROR'), x && x.error); },
     add: openAdd, 'add-clip': async () => reportImport(await api.invoke('import:clipboard')), 'add-sub': () => openSubDialog(''),
@@ -653,13 +725,19 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   api.on((type, payload) => {
     if (type === 'data') {
       const langChanged = S.data && payload.settings.language !== window.I18N.lang;
+      const sig = (d) => ({ p: JSON.stringify([d.profiles, d.selectedId]), u: JSON.stringify(d.subs), s: JSON.stringify([d.settings, d.admin, d.versions, d.cores]) });
+      const before = S.data ? sig(S.data) : { p: '', u: '', s: '' }; const after = sig(payload);
       S.data = payload; S.status = payload.status;
       if (langChanged) { renderAll(); return; }
-      applyChrome(); updateHome();
-      if (S.view === 'locations') renderList(); if (S.view === 'subs') renderSubs();
-      if (S.view === 'settings' && document.activeElement && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) renderSettingsKeepScroll();
+      // re-render only what actually changed, so lists do not flicker or jump
+      if (before.s !== after.s) applyChrome();
+      if (before.p !== after.p || before.s !== after.s) updateHome();
+      if (S.view === 'locations' && (before.p !== after.p || before.u !== after.u)) renderList();
+      if (S.view === 'subs' && (before.u !== after.u || before.p !== after.p)) renderSubs();
+      if (S.view === 'settings' && before.s !== after.s && document.activeElement && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) renderSettingsKeepScroll();
     } else if (type === 'status') onStatus(payload);
     else if (type === 'connError') showConnError(payload);
+    else if (type === 'boot') hideSplash();
     else if (type === 'stats') {
       S.stats = payload; S.hist.up.push(payload.up); S.hist.down.push(payload.down);
       if (S.hist.up.length > 60) { S.hist.up.shift(); S.hist.down.shift(); }
@@ -668,9 +746,10 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       S.pinging.delete(payload.id);
       const p = profiles().find((x) => x.id === payload.id); if (p) p.ping = payload.ms;
       const cell = document.querySelector(`[data-ping="${payload.id}"]`); if (cell && p) cell.innerHTML = pingHtml(p);
+      const pg = $('#pingProg'); if (pg && S.pingTotal) pg.textContent = t('stop') + ' · ' + t('pingProgress', { a: num(S.pingTotal - S.pinging.size), b: num(S.pingTotal) });
       if (p && p.id === S.data.selectedId) updateHome();
     } else if (type === 'pingState') {
-      S.pingRunning = payload.running; S.pinging = new Set(payload.running ? payload.ids : []);
+      S.pingRunning = payload.running; S.pinging = new Set(payload.running ? payload.ids : []); S.pingTotal = payload.running ? payload.ids.length : 0;
       if (S.view === 'locations') renderList();
     } else if (type === 'log') {
       const box = $('#logBox'); if (box) { if (!box.querySelector('div')) box.innerHTML = ''; box.insertAdjacentHTML('beforeend', logLine(payload)); const sc = box.parentElement; if (sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80) sc.scrollTop = sc.scrollHeight; }
@@ -678,11 +757,13 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   });
 
   // hooks used by the automated screenshot run
-  window.__ui = { go, openAdd, openSub, toast, state: S, onStatus, pushStats(up, down) { S.stats = { up, down, totalUp: 0, totalDown: 0 }; S.hist.up.push(up); S.hist.down.push(down); updateStats(); }, renderAll };
+  window.__ui = { go, openAdd, openSub, toast, renderUsage, state: S, onStatus, pushStats(up, down) { S.stats = { up, down, totalUp: 0, totalDown: 0 }; S.hist.up.push(up); S.hist.down.push(down); updateStats(); }, renderAll };
 
   api.invoke('state:get').then((d) => {
     S.data = d; S.status = d.status;
     renderAll();
+    setTimeout(hideSplash, 150); updateUsageToday();
+    setInterval(() => { if (S.view === 'home' && !document.hidden) updateUsageToday(); if (S.view === 'usage' && !document.hidden && S.status.state === 'connected') renderUsage(); }, 20000);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { layoutMap(); if (S.map) S.map.dirty = true; });
   });
 })();

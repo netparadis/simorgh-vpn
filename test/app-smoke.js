@@ -52,6 +52,8 @@ const U = '8f3a1b2c-1111-4222-8333-444455556666';
     await nu.sleep(3000);
     state = JSON.parse(fs.readFileSync(path.join(data, 'config.json'), 'utf8')).state.status;
     if (state !== 'connected') throw new Error('app did not stay connected (status "' + state + '")');
+    const us = JSON.parse(fs.readFileSync(path.join(data, 'usage.json'), 'utf8'));
+    if (!us.profiles[profile.id] || us.profiles[profile.id].sessions !== 1) throw new Error('usage history was not recorded');
     const saved = JSON.parse(fs.readFileSync(path.join(data, 'config.json'), 'utf8'));
     if (!Array.isArray(saved.state.pids) || !saved.state.pids.length) throw new Error('portable data folder was not used');
     console.log('app-smoke: ok (auto-connect + proxy through the real app, data kept in ' + data + ')');

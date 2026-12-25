@@ -44,8 +44,10 @@ geo.init({ countries: path.join(assetsDir, 'countries.json'), mmdb: path.join(as
 
 const store = new Store(dataDir);
 const engine = new Engine({ coresDir, runDir, appExeName: packaged ? path.basename(process.execPath) : '' }, () => store.settings, { get: (k) => store.getState(k), set: (k, v) => store.setState(k, v) });
+const { Usage } = require('./usage');
+const usage = new Usage(dataDir);
 
-let win = null; let tray = null; let quitting = false; let pingAbort = null; let admin = false; let versions = {};
+let booted = false; let win = null; let tray = null; let quitting = false; let pingAbort = null; let admin = false; let versions = {};
 const T = {
   fa: { show: 'نمایش سیمرغ', connect: 'اتصال', disconnect: 'قطع اتصال', quit: 'خروج', on: 'متصل', off: 'قطع' },
   en: { show: 'Show Simorgh', connect: 'Connect', disconnect: 'Disconnect', quit: 'Quit', on: 'Connected', off: 'Disconnected' },
@@ -76,18 +78,17 @@ const findProfile = (id) => store.data.profiles.find((p) => p.id === id);
 async function fillCountries(list) {
   let changed = false;
   for (const p of list) {
-    if (p.country) continue;
     const c = geo.fromName(p.name);
-    if (c) { p.country = c; changed = true; }
+    if (c) { if (p.country !== c || p.countrySrc !== 'name') { p.country = c; p.countrySrc = 'name'; changed = true; } } else if (p.countrySrc === 'name') { p.countrySrc = null; }
   }
-  if (changed) { store.save(); pushData(); }
+  if (changed) { store.save(); pushData(); changed = false; }
   const pending = list.filter((p) => !p.country && p.address);
   let n = 0;
   await Promise.all(Array.from({ length: Math.min(8, pending.length) }, async () => {
     while (n < pending.length) {
       const p = pending[n++];
       const c = await geo.fromAddress(p.address).catch(() => null);
-      if (c) { p.country = c; changed = true; }
+      if (c) { p.country = c; p.countrySrc = 'addr'; changed = true; }
     }
   }));
   if (changed) { store.save(); pushData(); }
@@ -116,7 +117,7 @@ async function updateSub(sub) {
   const selectedOld = old.find((p) => p.id === store.data.selectedId);
   for (const p of res.profiles) {
     const o = byRaw.get(p.raw) || old.find((x) => x.name === p.name && x.address === p.address && x.port === p.port);
-    if (o) { p.id = o.id; p.favorite = o.favorite; p.ping = o.ping; p.country = o.country; }
+    if (o) { p.id = o.id; p.favorite = o.favorite; p.ping = o.ping; p.country = o.country; p.countrySrc = o.countrySrc; }
     p.subId = sub.id;
   }
   store.data.profiles = store.data.profiles.filter((p) => p.subId !== sub.id).concat(res.profiles);
@@ -144,16 +145,25 @@ async function afterConnect() {
   netinfo.ipInfo(port).then((info) => {
     if (!same() || !info) return;
     engine.setStatus({ ipInfo: info });
+    // The exit country only fills in for configs whose name says nothing about the country,
+    // and never with the user's own country (GeoIP often mislabels resold IP ranges).
     const p = findProfile(st.profileId);
-    if (p && info.countryCode && p.country !== info.countryCode) { p.country = info.countryCode; store.save(); pushData(); }
+    const cc = info.countryCode;
+    if (p && cc && p.countrySrc !== 'name' && cc !== homeCountry() && p.country !== cc) { p.country = cc; p.countrySrc = 'exit'; store.save(); pushData(); }
   });
 }
 
+function homeCountry() {
+  try { const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; if (tz === 'Asia/Tehran') return 'IR'; } catch { /* ignore */ }
+  try { return String(app.getLocaleCountryCode() || '').toUpperCase(); } catch { return ''; }
+}
+
 async function doConnect(id) {
+  for (let i = 0; i < 100 && !booted; i++) await new Promise((r) => setTimeout(r, 100));
   const p = findProfile(id || store.data.selectedId) || store.data.profiles[0];
   if (!p) return { ok: false, code: 'NO_PROFILE' };
   if (store.data.selectedId !== p.id) { store.data.selectedId = p.id; store.save(); pushData(); }
-  try { await engine.connect(p); afterConnect(); return { ok: true }; } catch (e) { return { ok: false, code: e.code || 'ERROR', detail: e.detail || e.message, diagnostics: e.diagnostics || '' }; }
+  try { await engine.connect(p); usage.session({ id: p.id, name: p.name, country: p.country }); afterConnect(); return { ok: true }; } catch (e) { return { ok: false, code: e.code || 'ERROR', detail: e.detail || e.message, diagnostics: e.diagnostics || '' }; }
 }
 
 // ---- QR helpers
@@ -366,6 +376,13 @@ const handlers = {
     app.requestSingleInstanceLock();
     return r;
   },
+  'usage:get': async () => { const names = {}; for (const p of store.data.profiles) names[p.id] = { name: publicProfile(p).name, country: p.country || null }; return { days: usage.data.days, hours: usage.data.hours, profiles: usage.data.profiles, names, now: Date.now() }; },
+  'usage:reset': async () => { usage.reset(); return true; },
+  'usage:export': async () => {
+    const r = await dialog.showSaveDialog(win, { defaultPath: 'simorgh-usage.csv', filters: [{ name: 'CSV', extensions: ['csv'] }] });
+    if (r.canceled || !r.filePath) return { canceled: true };
+    fs.writeFileSync(r.filePath, usage.csv()); return { ok: true, path: r.filePath };
+  },
   'tun:diagnose': async () => require('./tunwin').diagnose(),
   'tun:repair': async () => { await engine.disconnect(); return require('./tunwin').repair(); },
   'open:external': async (url) => { if (/^https?:\/\//i.test(String(url))) shell.openExternal(String(url)); return true; },
@@ -451,13 +468,23 @@ async function quitApp() {
   if (quitting) return;
   quitting = true;
   try { await Promise.race([engine.disconnect(), new Promise((r) => setTimeout(r, 6000))]); } catch { /* ignore */ }
-  store.saveNow();
+  usage.flush(); store.saveNow();
   app.exit(0);
 }
 
 let lastState = '';
 engine.on('status', (st) => { push('status', st); updateTray(); if (st.state !== lastState) { lastState = st.state; store.setState('status', st.state); } });
-engine.on('stats', (x) => push('stats', x));
+let usageRef = { since: 0, up: 0, down: 0, t: 0 };
+engine.on('stats', (x) => {
+  push('stats', x);
+  const st = engine.getStatus();
+  if (st.state !== 'connected') return;
+  const now = Date.now();
+  if (usageRef.since !== st.since || x.totalUp < usageRef.up || x.totalDown < usageRef.down) usageRef = { since: st.since, up: 0, down: 0, t: now };
+  const p = findProfile(st.profileId);
+  if (p) usage.add({ id: p.id, name: p.name, country: p.country }, x.totalUp - usageRef.up, x.totalDown - usageRef.down, Math.min(5, Math.max(0, (now - usageRef.t) / 1000)));
+  usageRef.up = x.totalUp; usageRef.down = x.totalDown; usageRef.t = now;
+});
 engine.on('log', (l) => push('log', l));
 
 // ---- periodic subscription refresh
@@ -482,14 +509,18 @@ if (!app.requestSingleInstanceLock() && !flag('elevated')) {
   app.on('before-quit', (e) => { if (!quitting) { e.preventDefault(); quitApp(); } });
   app.whenReady().then(async () => {
     if (flag('elevated')) { for (let i = 0; i < 20 && !app.requestSingleInstanceLock(); i++) await new Promise((r) => setTimeout(r, 250)); }
-    admin = await isAdmin();
-    await engine.cleanupStale();
     createWindow();
     createTray();
+    admin = await isAdmin();
+    pushData();
+    await engine.cleanupStale();
     engine.versions().then((v) => { versions = v; pushData(); });
+    // older versions could store the user's own country from a mislabelled exit IP: drop those
+    for (const p of store.data.profiles) if (!p.countrySrc && p.country && p.country === homeCountry()) p.country = null;
     fillCountries(store.data.profiles);
     scheduleSubs();
-    if (flag('screenshots')) { require('./screenshots').run({ win, engine, store, dir: String(flag('screenshots')), pushData, app }); return; }
+    booted = true; push('boot', true);
+    if (flag('screenshots')) { require('./screenshots').run({ usage, win, engine, store, dir: String(flag('screenshots')), pushData, app }); return; }
     if ((store.settings.autoConnect || flag('connect')) && store.data.profiles.length) {
       setTimeout(async () => {
         const r = await doConnect();

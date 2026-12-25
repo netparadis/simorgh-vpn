@@ -19,7 +19,7 @@ const DEMO = [
   [`vless://${U}@gb.example.net:443?type=httpupgrade&security=tls&sni=gb.example.net&path=%2Fh#UK%20London`, 88, null],
 ];
 
-async function run({ win, engine, store, dir, pushData, app }) {
+async function run({ usage, win, engine, store, dir, pushData, app }) {
   fs.mkdirSync(dir, { recursive: true });
   const geo = require('./geo');
   store.data.profiles = []; store.data.subs = [{ id: 'demo', name: 'Demo Plus', url: 'https://example.com/sub/demo', updatedAt: Date.now() - 7 * 60000, count: 6, info: { upload: 12 * 2 ** 30, download: 135 * 2 ** 30, total: 200 * 2 ** 30, expire: Math.floor(Date.now() / 1000) + 29 * 86400 } }];
@@ -27,6 +27,17 @@ async function run({ win, engine, store, dir, pushData, app }) {
   store.data.profiles[0].favorite = true; store.data.profiles[2].favorite = true;
   store.data.selectedId = store.data.profiles[0].id;
   Object.assign(store.settings, { language: 'fa', theme: 'dark', splitMode: 'exclude', splitApps: [{ name: 'chrome.exe' }, { name: 'Telegram.exe' }] });
+  // demo usage history
+  if (usage) {
+    usage.data = { days: {}, hours: {}, profiles: {} };
+    const ps = store.data.profiles; const now = Date.now();
+    for (let d = 0; d < 34; d++) for (let h = 8; h < 24; h += 1) {
+      const p = ps[(d + (h > 16 ? 1 : 0)) % 4]; const w = (Math.sin(d * 1.7 + h) + 1.4) * (h > 18 ? 2.2 : 1);
+      const when = new Date(now - d * 86400000); when.setHours(h, 5, 0, 0); if (when.getTime() > now) continue;
+      usage.add({ id: p.id, name: p.name, country: p.country }, w * 9e6, w * 7.5e7, 2400, when);
+    }
+    for (const p of ps.slice(0, 4)) usage.data.profiles[p.id].sessions = 12;
+  }
   win.setSize(504, 880); win.showInactive();
   const js = (code) => win.webContents.executeJavaScript(code, true);
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -41,6 +52,8 @@ async function run({ win, engine, store, dir, pushData, app }) {
     await js("window.__ui.go('locations')"); await shot('03-locations-dark');
     await js("window.__ui.openAdd()"); await shot('04-add-dark');
     await js("document.querySelector('.scrim').dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));window.__ui.go('subs')"); await shot('05-subs-dark');
+    await js("window.__ui.go('usage')"); await wait(500); await shot('05b-usage-today-dark');
+    await js('document.querySelector(\'[data-act=usage-range][data-v="30"]\').click()'); await wait(500); await shot('05c-usage-30-dark');
     await js("window.__ui.go('settings')"); await shot('06-settings-dark');
     await js("window.__ui.openSub('routing')"); await shot('07-routing-dark');
     await js("window.__ui.openSub('split')"); await shot('08-split-dark');
