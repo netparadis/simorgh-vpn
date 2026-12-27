@@ -28,6 +28,7 @@ if (process.platform === 'linux') app.commandLine.appendSwitch('no-sandbox');
 const { Store } = require('./store');
 const { Engine, resolveCore } = require('./engine');
 const parser = require('./parser');
+const linkbuild = require('./linkbuild');
 const { fetchSubscription } = require('./subscription');
 const { testProfiles } = require('./ping');
 const netinfo = require('./netinfo');
@@ -292,6 +293,22 @@ const handlers = {
     store.data.profiles[idx] = np; store.save(); pushData(); fillCountries([np]);
     const st = engine.getStatus(); if (st.state === 'connected' && st.profileId === id) await doConnect(id);
     return { ok: true };
+  },
+  // field-by-field editor: the flat form of a config, and saving it back
+  'profiles:fields': async (id) => { const p = findProfile(id); return p && p.protocol !== 'custom' ? { fields: linkbuild.toFlat(p), sub: !!p.subId } : null; },
+  'profiles:editFields': async (id, fields) => {
+    const p = findProfile(id); if (!p) return { ok: false };
+    let np; let before = '';
+    try { np = linkbuild.applyFlat(p, fields || {}); } catch (e) { return { ok: false, error: e.message }; }
+    try { before = linkbuild.applyFlat(p, linkbuild.toFlat(p)).raw; } catch { /* compare as changed */ }
+    if (np.raw === before) return { ok: true, code: 'SAME' };
+    const idx = store.data.profiles.indexOf(p);
+    // a config from a subscription would be overwritten by the next update: keep the edit as a manual copy
+    if (p.subId) { np.id = parser.newId(); store.data.profiles.splice(idx + 1, 0, np); store.save(); pushData(); fillCountries([np]); return { ok: true, code: 'COPIED', id: np.id }; }
+    np.favorite = p.favorite; np.country = np.address === p.address ? p.country : (geo.fromName(np.name) || null); np.countrySrc = np.address === p.address ? p.countrySrc : undefined;
+    store.data.profiles[idx] = np; store.save(); pushData(); fillCountries([np]);
+    const st = engine.getStatus(); if (st.state === 'connected' && st.profileId === id) await doConnect(id);
+    return { ok: true, code: '' };
   },
   'profiles:export': async (ids) => {
     const set = new Set(ids || []);

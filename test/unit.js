@@ -145,4 +145,20 @@ test('usage accounting', () => {
   assert.ok(u2.csv().includes('2026-12-25,1500,150,2') && u2.csv().includes('B ""q""'));
   u.add({ id: 'old', name: 'old' }, 1, 1, 1, new Date(2020, 0, 1)); u.prune(now); assert.strictEqual(u.data.days['2020-01-01'], undefined);
 });
+test('field editor: links are rebuilt losslessly and edits land in the right place', () => {
+  const lb = require('../src/main/linkbuild');
+  const U = '8f3a1b2c-1111-4222-8333-444455556666';
+  const p = parser.parseLink(`vless://${U}@de.example.com:443?type=ws&security=tls&host=cdn.example.com&path=%2Fws&sni=s.example.com&fp=chrome#DE 1`);
+  const strip = (x) => { const c = JSON.parse(JSON.stringify(x)); delete c.id; delete c.raw; return c; };
+  assert.deepStrictEqual(strip(parser.parseLink(lb.buildLink(p))), strip(p));
+  const f = lb.toFlat(p);
+  assert.strictEqual(f['transport.host'], 'cdn.example.com'); assert.strictEqual(f['tls.sni'], 's.example.com'); assert.strictEqual(f.port, '443');
+  const e = lb.applyFlat(p, Object.assign({}, f, { address: '10.9.8.7', port: '2053', uuid: '11111111-2222-4333-8444-555555555555', 'tls.type': 'reality', 'tls.publicKey': 'PBK', 'tls.shortId': 'ab12', 'transport.type': 'tcp' }));
+  assert.strictEqual(e.id, p.id); assert.strictEqual(e.address, '10.9.8.7'); assert.strictEqual(e.port, 2053); assert.strictEqual(e.tls.type, 'reality'); assert.strictEqual(e.tls.publicKey, 'PBK'); assert.strictEqual(e.transport.type, 'tcp');
+  assert.ok(e.raw.startsWith('vless://11111111-2222-4333-8444-555555555555@10.9.8.7:2053?'));
+  assert.throws(() => lb.applyFlat(p, { port: '70000' })); assert.throws(() => lb.applyFlat(p, { address: '' })); assert.throws(() => lb.applyFlat(p, { uuid: '' }));
+  const vm = parser.parseLink('vmess://' + Buffer.from(JSON.stringify({ ps: 'vm', add: 'a.example.com', port: 443, id: U, net: 'ws', host: 'h.example.com', path: '/p', tls: 'tls' })).toString('base64'));
+  const vm2 = lb.applyFlat(vm, { 'transport.path': '/new', security: 'aes-128-gcm' });
+  assert.ok(vm2.raw.startsWith('vmess://') && !vm2.raw.includes('@')); assert.strictEqual(vm2.transport.path, '/new'); assert.strictEqual(vm2.security, 'aes-128-gcm'); assert.strictEqual(vm2.name, 'vm');
+});
 console.log(`unit: ${n} tests passed`);

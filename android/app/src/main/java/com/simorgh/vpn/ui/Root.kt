@@ -80,6 +80,10 @@ object Ui {
     var openVpnSettings: (() -> Unit)? = null
     /** Window bounds of the power button; used by the end-to-end test to tap it like a finger would. */
     @Volatile var powerBounds: Rect = Rect.Zero
+    /** Window bounds of the whole connect slider. */
+    @Volatile var sliderBounds: Rect = Rect.Zero
+    /** Id of the config open in the field-by-field editor. */
+    var editId by mutableStateOf<String?>(null)
 
     fun showAdd(mode: String = "") {
         if (mode != "sub") addUrl = ""
@@ -110,6 +114,7 @@ fun Root() {
                         "logs" -> LogsScreen()
                         "about" -> AboutScreen()
                         "split" -> SplitScreen()
+                        "edit" -> EditConfigScreen()
                         else -> SettingsPage(k)
                     }
                 }

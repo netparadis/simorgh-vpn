@@ -5,6 +5,7 @@ import com.simorgh.vpn.core.Geo
 import com.simorgh.vpn.core.JArr
 import com.simorgh.vpn.core.JObj
 import com.simorgh.vpn.core.Json
+import com.simorgh.vpn.core.LinkBuilder
 import com.simorgh.vpn.core.LinkParser
 import com.simorgh.vpn.core.Rules
 import com.simorgh.vpn.core.Settings
@@ -72,6 +73,14 @@ object FixtureCheck {
             check("$label.xraySupports", item.b("xraySupports"), XrayConfig.supports(p))
             check("$label.singboxSupports", item.b("singboxSupports"), SingboxConfig.supports(p))
             if (!isJson) check("$label.renamed", unvmess(item.s("renamed")), unvmess(LinkParser.renameRaw(p, "نام تازه & new/name")))
+            if (!isJson) {
+                val want = JObj(item.o("profile")!!).also { it.remove("raw") }
+                check("$label.rebuilt", want, strip(LinkParser.parseLink(LinkBuilder.build(p)), true))
+                check("$label.flat", item["flat"], LinkBuilder.toFlat(p))
+                check("$label.flatRoundTrip", want, strip(LinkBuilder.apply(p, LinkBuilder.toFlat(p)), true))
+                val patch = item.o("patch")!!.mapValues { it.value.toString() }
+                check("$label.edited", item["edited"], strip(LinkBuilder.apply(p, patch), true))
+            }
             for (st in settings) {
                 val name = st.s("name")
                 val s = Settings.defaults()

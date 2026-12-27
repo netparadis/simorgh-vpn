@@ -125,7 +125,7 @@ fun HomeScreen() {
             }
 
             // ---- power button
-            PowerButton(st, animate, Modifier.align(Alignment.CenterHorizontally).onGloballyPositioned { bandBottom.floatValue = it.boundsInRoot().top })
+            ConnectSlider(st, animate, Modifier.padding(horizontal = 16.dp).onGloballyPositioned { bandBottom.floatValue = it.boundsInRoot().top })
             Spacer(Modifier.height(if (compact) 8.dp else 14.dp))
 
             // ---- server, speeds, usage
@@ -259,49 +259,6 @@ fun errorText(code: String): String = tr(
         else -> "err_generic"
     }
 )
-
-/** The connect button: a 72 dp disc. A ring spins while connecting and breathes while connected. */
-@Composable
-private fun PowerButton(st: Status, animate: Boolean, modifier: Modifier) {
-    val on = st.connected
-    val busy = st.busy
-    val ring by animateColorAsState(if (on) pal.green else if (busy) pal.amber else pal.primary, tween(300), label = "ring")
-    val still = remember { mutableFloatStateOf(0f) }
-    val clock: State<Float> = if (animate && (on || busy)) rememberInfiniteTransition(label = "power").animateFloat(0f, 1f, infiniteRepeatable(tween(if (busy) 1100 else 2600, easing = LinearEasing), RepeatMode.Restart), label = "p") else still
-    val fillOn = Brush.verticalGradient(listOf(Color(0xFF2EE6A6), Color(0xFF12A87A)))
-    val fillOff = Brush.verticalGradient(listOf(pal.surface2, pal.surface))
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier.size(104.dp).onGloballyPositioned { Ui.powerBounds = it.boundsInWindow() }
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                    if (App.profiles.isEmpty()) Ui.showAdd() else App.toggle()
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(Modifier.size(104.dp)) {
-                val c = Offset(size.width / 2, size.height / 2)
-                val r = 36.dp.toPx()
-                val t = clock.value
-                if (on) {
-                    // breathing halo
-                    val k = if (t < 0.5f) t * 2 else (1 - t) * 2
-                    drawCircle(ring.copy(alpha = 0.10f + 0.10f * k), r + (10 + 6 * k).dp.toPx(), c)
-                } else if (!busy) drawCircle(ring.copy(alpha = 0.10f), r + 9.dp.toPx(), c)
-                drawCircle(if (on) fillOn else fillOff, r, c)
-                drawCircle(ring.copy(alpha = if (on) 0.9f else 0.55f), r, c, style = Stroke(2.5f.dp.toPx()))
-                if (busy) {
-                    val rr = r + 7.dp.toPx()
-                    drawArc(ring, startAngle = t * 360f, sweepAngle = 110f, useCenter = false, topLeft = Offset(c.x - rr, c.y - rr), size = Size(rr * 2, rr * 2), style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
-                }
-            }
-            Ic(R.drawable.ic_l_power, if (on) Color(0xFF05281C) else ring, 30.dp)
-        }
-        Txt(
-            tr(when (st.state) { "connected" -> "connected"; "connecting" -> "connecting"; "disconnecting" -> "disconnecting"; else -> "tap_to_connect" }),
-            size = 13.sp, weight = FontWeight.SemiBold, color = if (on) pal.greenText else if (busy) pal.amberText else pal.text2, maxLines = 1, align = TextAlign.Center
-        )
-    }
-}
 
 @Composable
 private fun RowScope.SpeedTile(label: String, icon: Int, color: Color, bytesPerSec: Double, history: FloatArray, active: Boolean) {

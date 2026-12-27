@@ -210,7 +210,77 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       }
     });
   }
+  // ---- field-by-field config editor
+  const SS_METHODS = ['aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305', '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305', 'none'];
+  const FPS = ['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', 'random', 'randomized'];
+  const STREAM = ['vless', 'vmess', 'trojan', 'shadowsocks'];
   async function openEdit(id) {
+    const d = await api.invoke('profiles:fields', id);
+    if (!d) { openEditRaw(id); return; }
+    const f = d.fields; const proto = f.protocol; let bad = new Set();
+    const txt = (key, label, o = {}) => `<label class="field${o.cls ? ' ' + o.cls : ''}"><span class="${bad.has(key) ? 'bad' : ''}">${esc(label)}</span>${o.area ? `<textarea class="textarea" data-f="${key}" style="height:74px">${esc(f[key] || '')}</textarea>` : `<input class="input ${o.rtl ? '' : 'ltr'}" data-f="${key}" value="${esc(f[key] || '')}" placeholder="${esc(o.ph || '')}" ${o.num ? 'inputmode="numeric"' : ''}>`}</label>`;
+    const sel = (key, label, opts, o = {}) => { const cur = f[key] || ''; const all = opts.some((x) => x[0] === cur) ? opts : opts.concat([[cur, cur]]); return `<label class="field${o.cls ? ' ' + o.cls : ''}"><span>${esc(label)}</span><select class="input" data-f="${key}" data-re="1">${all.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`; };
+    const tog = (key, label) => `<div class="ed-sw"><span>${esc(label)}</span><span class="switch ${f[key] === '1' ? 'on' : ''}" data-tog="${key}"></span></div>`;
+    const seg = (key, opts) => `<div class="seg" style="margin-bottom:12px">${opts.map(([v, l]) => `<button class="${(f[key] || opts[0][0]) === v ? 'active' : ''}" data-seg="${key}" data-v="${v}">${l}</button>`).join('')}</div>`;
+    const same = (...a) => a.map((x) => [x, x]);
+    const two = (a, b) => `<div class="ed-two">${a}${b}</div>`;
+    const sec = (title, body) => `<div class="ed-sec">${esc(title)}</div><div class="ed-box">${body}</div>`;
+    const none = t('optNone');
+    function body() {
+      let id2 = '';
+      if (proto === 'vless') id2 = txt('uuid', 'UUID') + two(txt('encryption', 'Encryption'), sel('flow', 'Flow', [['', none]].concat(same('xtls-rprx-vision', 'xtls-rprx-vision-udp443'))));
+      else if (proto === 'vmess') id2 = txt('uuid', 'UUID') + two(sel('security', t('fCipher'), same('auto', 'aes-128-gcm', 'chacha20-poly1305', 'none', 'zero')), txt('alterId', 'Alter ID', { num: 1 }));
+      else if (proto === 'trojan') id2 = txt('password', t('fPassword'));
+      else if (proto === 'shadowsocks') id2 = sel('method', t('fCipher'), SS_METHODS.map((x) => [x, x])) + txt('password', t('fPassword'));
+      else if (proto === 'socks') id2 = txt('username', t('fUsername')) + txt('password', t('fPassword'));
+      else if (proto === 'hysteria2') id2 = txt('password', t('fPassword')) + sel('hy2.obfs', 'Obfs', [['', none], ['salamander', 'salamander']]) + (f['hy2.obfs'] ? txt('hy2.obfsPassword', 'Obfs password') : '') + txt('hy2.ports', t('fPortHopping'), { ph: '20000-30000' }) + two(txt('hy2.upMbps', 'Up (Mbps)', { num: 1 }), txt('hy2.downMbps', 'Down (Mbps)', { num: 1 }));
+      else if (proto === 'tuic') id2 = txt('uuid', 'UUID') + txt('password', t('fPassword')) + two(sel('tuic.congestion', 'Congestion', same('bbr', 'cubic', 'new_reno')), sel('tuic.udpRelayMode', 'UDP relay', same('native', 'quic')));
+      else if (proto === 'wireguard') id2 = txt('wg.privateKey', 'Private key') + txt('wg.publicKey', 'Peer public key') + txt('wg.presharedKey', 'Pre-shared key') + txt('wg.addresses', t('fWgAddresses'), { ph: '10.0.0.2/32, fd00::2/128' }) + two(txt('wg.mtu', 'MTU', { num: 1 }), txt('wg.reserved', 'Reserved', { ph: '0,0,0' }));
+      let h = (d.sub ? `<div class="ed-note">${ic('info')}<span>${t('editSubNote')}</span></div>` : '')
+        + sec(t('secServer'), txt('name', t('name'), { rtl: 1 }) + `<div class="ed-two">${txt('address', t('fAddress'), { cls: 'wide' })}${txt('port', t('fPort'), { num: 1 })}</div>`)
+        + sec(t('secIdentity'), id2);
+      if (STREAM.includes(proto)) {
+        const tt = f['transport.type'] || 'tcp'; let tr2 = sel('transport.type', t('fNetwork'), [['tcp', 'TCP'], ['ws', 'WebSocket'], ['grpc', 'gRPC'], ['httpupgrade', 'HTTPUpgrade'], ['xhttp', 'XHTTP'], ['h2', 'HTTP/2'], ['kcp', 'mKCP']]);
+        const hp = txt('transport.host', 'Host') + txt('transport.path', 'Path', { ph: '/' });
+        if (tt === 'ws' || tt === 'httpupgrade' || tt === 'h2') tr2 += hp;
+        else if (tt === 'xhttp') tr2 += hp + sel('transport.mode', 'Mode', same('auto', 'packet-up', 'stream-up', 'stream-one')) + txt('transport.extra', 'Extra (JSON)', { area: 1 });
+        else if (tt === 'grpc') tr2 += txt('transport.serviceName', 'Service name') + txt('transport.authority', 'Authority') + tog('transport.multiMode', 'Multi mode');
+        else if (tt === 'kcp') tr2 += sel('transport.headerType', 'Header', same('none', 'srtp', 'utp', 'wechat-video', 'dtls', 'wireguard', 'dns')) + txt('transport.seed', 'Seed');
+        else tr2 += sel('transport.headerType', 'Header', [['none', none], ['http', 'HTTP']]) + (f['transport.headerType'] === 'http' ? hp : '');
+        const st = f['tls.type'] || 'none';
+        let se = seg('tls.type', proto === 'shadowsocks' ? [['none', 'None'], ['tls', 'TLS']] : [['none', 'None'], ['tls', 'TLS'], ['reality', 'Reality']]);
+        if (st === 'tls' || st === 'reality') se += txt('tls.sni', 'SNI') + two(sel('tls.fingerprint', 'Fingerprint', [['', t('fpDefault')]].concat(FPS.map((x) => [x, x]))), st === 'tls' ? txt('tls.alpn', 'ALPN', { ph: 'h2,http/1.1' }) : '');
+        if (st === 'tls') se += tog('tls.allowInsecure', t('aInsecure'));
+        if (st === 'reality') se += txt('tls.publicKey', 'Public key') + two(txt('tls.shortId', 'Short ID'), txt('tls.spiderX', 'SpiderX'));
+        h += sec(t('secTransport'), tr2) + sec(t('secSecurity'), se);
+      } else if (proto === 'hysteria2' || proto === 'tuic') {
+        h += sec(t('secSecurity'), txt('tls.sni', 'SNI') + txt('tls.alpn', 'ALPN', { ph: 'h3' }) + (proto === 'hysteria2' ? txt('tls.pinSHA256', 'Pin SHA-256') : '') + tog('tls.allowInsecure', t('aInsecure')) + (proto === 'tuic' ? tog('tls.disableSni', 'Disable SNI') : ''));
+      }
+      return h + `<button class="ed-link rp" data-x="raw">${ic('link')}<span>${t('editAsLink')}</span></button>`;
+    }
+    const sc = openOverlay(`<div class="dialog ed"><h3 style="margin-bottom:6px">${t('editTitle')}<small class="ed-proto">${esc(proto === 'shadowsocks' ? 'Shadowsocks' : proto.toUpperCase())}</small></h3><div class="ed-body">${body()}</div><div class="ed-err" hidden></div>
+      <div class="actions" style="margin-top:12px"><button class="btn ghost sm" data-x="0">${t('cancel')}</button><button class="btn primary sm" data-x="1">${t('save')}</button></div></div>`, true);
+    const redraw = () => { const b = $('.ed-body', sc); const y = b.scrollTop; b.innerHTML = body(); b.scrollTop = y; };
+    const err = (m) => { const e = $('.ed-err', sc); e.hidden = !m; e.textContent = m || ''; };
+    sc.addEventListener('input', (e) => { const el = e.target.closest('[data-f]'); if (!el) return; f[el.dataset.f] = el.value; err(''); if (el.dataset.re) redraw(); });
+    sc.addEventListener('click', async (e) => {
+      const tg = e.target.closest('[data-tog]'); if (tg) { f[tg.dataset.tog] = f[tg.dataset.tog] === '1' ? '' : '1'; tg.classList.toggle('on'); return; }
+      const sg = e.target.closest('[data-seg]'); if (sg) { f[sg.dataset.seg] = sg.dataset.v; redraw(); return; }
+      const b = e.target.closest('[data-x]'); if (!b) return;
+      if (b.dataset.x === '0') { closeOverlay(); return; }
+      if (b.dataset.x === 'raw') { openEditRaw(id); return; }
+      const need = ['address']; const port = parseInt(f.port, 10);
+      if (proto === 'vless' || proto === 'vmess' || proto === 'tuic') need.push('uuid');
+      if (proto === 'trojan' || proto === 'shadowsocks') need.push('password');
+      if (proto === 'wireguard') need.push('wg.privateKey', 'wg.publicKey');
+      if (STREAM.includes(proto) && f['tls.type'] === 'reality') need.push('tls.publicKey');
+      bad = new Set(need.filter((k) => !String(f[k] || '').trim())); if (!(port > 0 && port < 65536)) bad.add('port');
+      if (bad.size) { redraw(); err(t('fixFields')); return; }
+      const r = await api.invoke('profiles:editFields', id, f) || { ok: false };
+      if (r.ok) { closeOverlay(); if (r.code !== 'SAME') toast('ok', t(r.code === 'COPIED' ? 'savedAsCopy' : 'saved')); } else err(t('linkNotAdded') + (r.error ? ' (' + r.error + ')' : ''));
+    });
+  }
+  async function openEditRaw(id) {
     const d = await api.invoke('profiles:raw', id); if (!d) return;
     const sc = openOverlay(`<div class="dialog"><h3 style="margin-bottom:14px">${t('editTitle')}</h3>
       <label class="field"><span>${t('name')}</span><input class="input" id="edName" value="${esc(d.name)}"></label>
@@ -780,7 +850,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
 
   window.__back = () => { if (menuEl) { closeMenu(); return true; } if (overlay) { closeOverlay(); return true; } if (S.subpage) { closeSub(); return true; } if (S.view !== 'home') { go(S.view === 'usage' ? (S.prevView || 'home') : 'home'); return true; } return false; };
   // hooks used by the automated screenshot run
-  window.__ui = { go, openAdd, openSub, toast, renderUsage, state: S, onStatus, pushStats(up, down) { S.stats = { up, down, totalUp: 0, totalDown: 0 }; S.hist.up.push(up); S.hist.down.push(down); updateStats(); }, renderAll };
+  window.__ui = { go, openAdd, openSub, openEdit, toast, renderUsage, state: S, onStatus, pushStats(up, down) { S.stats = { up, down, totalUp: 0, totalDown: 0 }; S.hist.up.push(up); S.hist.down.push(down); updateStats(); }, renderAll };
 
   api.invoke('state:get').then((d) => {
     S.data = d; S.status = d.status;

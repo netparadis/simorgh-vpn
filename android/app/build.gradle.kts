@@ -21,8 +21,8 @@ android {
         applicationId = "com.simorgh.vpn"
         minSdk = 24
         targetSdk = 35
-        versionCode = 130
-        versionName = "1.3.0"
+        versionCode = 140
+        versionName = "1.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += abiList }
     }

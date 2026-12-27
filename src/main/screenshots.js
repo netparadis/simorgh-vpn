@@ -110,7 +110,16 @@ async function run({ usage, win, engine, store, dir, pushData, app }) {
     win.focus(); win.webContents.focus(); win.webContents.paste(); await wait(500);
     checks.pasteIntoField = (await js("document.querySelector('.dialog textarea').value")) === link;
     await shot('16-manual-paste');
-    await js("document.querySelector('.scrim').dispatchEvent(new MouseEvent('mousedown',{bubbles:true}))");
+    // field-by-field editor: open it, change fields, save, and read the result back
+    await js("document.querySelector('.scrim') && document.querySelector('.scrim').dispatchEvent(new MouseEvent('mousedown',{bubbles:true}))"); await wait(400);
+    const pid = await js("window.__ui.state.data.profiles[0].id");
+    await js(`window.__ui.openEdit(${JSON.stringify(pid)})`); await wait(900);
+    await shot('17-edit-fields');
+    checks.editFormFields = (await js("document.querySelectorAll('.dialog.ed [data-f]').length")) >= 8;
+    await js("(() => { const set = (k, v) => { const el = document.querySelector('.dialog.ed [data-f=\"' + k + '\"]'); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }; set('address', '203.0.113.50'); set('port', '2096'); document.querySelector('.dialog.ed [data-x=\"1\"]').click(); })()"); await wait(900);
+    // (the demo config belongs to a subscription, so the edit is stored as a manual copy next to it)
+    checks.editFieldsSaved = (await js("window.__ui.state.data.profiles.filter((x) => x.address === '203.0.113.50' && x.port === 2096 && !x.subId).length")) === 1 && !(await js("!!document.querySelector('.dialog.ed')"));
+    await js("document.querySelector('.scrim') && document.querySelector('.scrim').dispatchEvent(new MouseEvent('mousedown',{bubbles:true}))");
     const errs = await js('window.__errors || []');
     const failed = Object.keys(checks).filter((k) => !checks[k]);
     console.log('clipboard checks', JSON.stringify(checks));

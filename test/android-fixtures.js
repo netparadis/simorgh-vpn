@@ -10,6 +10,8 @@ const genS = require('../src/main/gen-singbox');
 const { resolveCore } = require('../src/main/coresel');
 const geo = require('../src/main/geo');
 const { DEFAULT_SETTINGS } = require('../src/main/store-defaults');
+const linkbuild = require('../src/main/linkbuild');
+const assert = require('assert');
 
 const root = path.join(__dirname, '..');
 geo.init({ countries: path.join(root, 'src', 'renderer', 'assets', 'countries.json'), mmdb: '' });
@@ -108,7 +110,26 @@ for (const link of LINKS.concat(JSONS)) {
   const p = r.profiles[0];
   const isJson = link.trim().startsWith('{');
   const prof = strip(p); if (isJson) delete prof.raw;
-  out.links.push({ input: link, profile: prof, renamed: parser.renameRaw(p, 'نام تازه & new/name'), ...configsFor(p) });
+  const item = { input: link, profile: prof, renamed: parser.renameRaw(p, 'نام تازه & new/name'), ...configsFor(p) };
+  if (!isJson) {
+    // link -> profile -> link -> profile must be lossless, also through the editor's flat form
+    const again = strip(parser.parseLink(linkbuild.buildLink(p))); delete again.raw; const want = Object.assign({}, prof); delete want.raw;
+    assert.deepStrictEqual(again, want, 'rebuilt link differs for ' + link.slice(0, 50));
+    const same = strip(linkbuild.applyFlat(p, linkbuild.toFlat(p))); delete same.raw;
+    assert.deepStrictEqual(same, want, 'flat round trip differs for ' + link.slice(0, 50));
+    item.flat = linkbuild.toFlat(p);
+    // a typical edit: every profile gets a new server, and the stream-based ones a new transport and TLS setup
+    const patch = { name: 'ویرایش‌شده ' + out.links.length, address: '203.0.113.7', port: '8443' };
+    if (['vless', 'vmess', 'trojan'].includes(p.protocol)) Object.assign(patch, { 'transport.type': 'grpc', 'transport.serviceName': 'svc new', 'transport.multiMode': '1', 'tls.type': 'tls', 'tls.sni': 'new.example.com', 'tls.alpn': 'h2, http/1.1', 'tls.fingerprint': 'firefox', 'tls.allowInsecure': '' });
+    if (p.protocol === 'vless') Object.assign(patch, { 'tls.type': 'reality', 'tls.publicKey': 'PUBKEY', 'tls.shortId': 'abcd', uuid: '11111111-2222-4333-8444-555555555555' });
+    if (p.protocol === 'hysteria2') Object.assign(patch, { 'hy2.obfs': 'salamander', 'hy2.obfsPassword': 'o b', 'hy2.upMbps': '20', 'tls.allowInsecure': '1' });
+    if (p.protocol === 'wireguard') Object.assign(patch, { 'wg.addresses': '10.1.1.2/32, fd00::9/128', 'wg.reserved': '7,8,9', 'wg.mtu': '1300' });
+    if (p.protocol === 'shadowsocks') Object.assign(patch, { method: 'aes-256-gcm', password: 'p:w@d' });
+    if (p.protocol === 'socks') Object.assign(patch, { username: 'new user', password: 'p@ss:word' });
+    const ed = strip(linkbuild.applyFlat(p, patch)); delete ed.raw;
+    item.patch = patch; item.edited = ed;
+  }
+  out.links.push(item);
 }
 for (const t of TEXTS) {
   const r = parser.parseMany(t);

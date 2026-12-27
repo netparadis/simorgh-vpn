@@ -441,3 +441,19 @@ html.android .toasts { top: 14px; }
 html.android .nav { bottom: 12px; }
 html.android .app-row { cursor: pointer; }
 html.android ::-webkit-scrollbar { width: 0; height: 0; }
+
+/* field-by-field config editor */
+.dialog.ed { max-width: 440px; padding: 20px 16px 14px; display: flex; flex-direction: column; overflow: hidden; }
+.ed-body { overflow-y: auto; margin: 0 -6px; padding: 0 6px; flex: 1; min-height: 0; }
+.ed-proto { margin-inline-start: auto; font-size: 11.5px; font-weight: 700; color: var(--primary); background: var(--primary-soft); border-radius: 8px; padding: 3px 10px; }
+.ed-sec { font-size: 12px; font-weight: 700; color: var(--muted); margin: 12px 6px 6px; }
+.ed-box { background: var(--surface-2); border: 1px solid var(--line); border-radius: 16px; padding: 12px 12px 2px; }
+.ed-box .input, .ed-box .textarea { background: var(--surface); height: 42px; }
+.ed-box select.input { appearance: none; cursor: pointer; direction: ltr; text-align: left; font-size: 13px; padding-right: 34px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237c85ad' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; background-size: 15px; }
+.ed-box select.input option { background: var(--surface); color: var(--text); }
+.ed-two { display: flex; gap: 10px; } .ed-two > .field { flex: 1; min-width: 0; } .ed-two > .field.wide { flex: 2.2; }
+.field span.bad { color: var(--red-text); }
+.ed-sw { display: flex; align-items: center; justify-content: space-between; font-size: 13.5px; padding: 0 4px 12px; }
+.ed-note { display: flex; gap: 10px; background: var(--primary-soft); border-radius: 14px; padding: 11px 12px; font-size: 12.5px; color: var(--text-2); margin-top: 6px; } .ed-note .ic { width: 17px; height: 17px; color: var(--primary); flex: none; margin-top: 2px; }
+.ed-link { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 14px; padding: 13px 14px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); font-weight: 600; font-size: 13.5px; } .ed-link .ic { width: 17px; height: 17px; color: var(--primary); }
+.ed-err { color: var(--red-text); font-size: 12.5px; margin-top: 10px; }

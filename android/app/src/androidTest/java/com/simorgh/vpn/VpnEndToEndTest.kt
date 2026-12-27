@@ -36,6 +36,12 @@ class VpnEndToEndTest {
 
     private fun main(block: () -> Unit) = inst.runOnMainSync(block)
 
+    private fun <T> runOnMain(block: () -> T): T {
+        var out: T? = null
+        inst.runOnMainSync { out = block() }
+        @Suppress("UNCHECKED_CAST") return out as T
+    }
+
     private fun waitFor(what: String, timeoutMs: Long, cond: () -> Boolean) {
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
@@ -61,6 +67,14 @@ class VpnEndToEndTest {
         val b = Ui.powerBounds
         assertTrue("power button is on screen: $b", b.width > 20 && b.height > 20)
         shell("input tap ${b.center.x.toInt()} ${b.center.y.toInt()}")
+    }
+
+    private fun swipeToConnect() {
+        inst.waitForIdleSync()
+        val b = Ui.sliderBounds
+        assertTrue("slider is on screen: $b", b.width > 100)
+        val y = b.center.y.toInt()
+        shell("input swipe ${(b.left + b.height / 2).toInt()} $y ${(b.right - b.height / 2).toInt()} $y 450")
     }
 
     private fun fetch(): String {
@@ -133,8 +147,8 @@ class VpnEndToEndTest {
             for (core in listOf("xray", "singbox")) {
                 main { App.setSetting("core", core) }
                 val accepted0 = Regex(" accepted ").findAll(Logs.tail("server", 800)).count()
-                // a real touch on the power button
-                tapPower()
+                // a real touch: tap the "Connect" end for the first core, drag the knob across for the second
+                if (core == "xray") tapPower() else swipeToConnect()
                 waitFor("[$core] connecting or connected after the tap", 8000) { App.status.state != "disconnected" || App.status.errorCode != null }
                 waitFor("[$core] connected", 60000) { App.status.connected || App.status.errorCode != null }
                 assertTrue("[$core] connect: ${App.status}\n" + Logs.tail("core", 12), App.status.connected)
@@ -256,8 +270,28 @@ class VpnEndToEndTest {
             main { Nav.go("locations") }; screenshot("04-locations")
             main { Ui.profileSheet = p.id }; screenshot("04b-config-actions")
             main { Ui.profileSheetMode = "qr" }; screenshot("04c-config-qr")
-            main { Ui.profileSheetMode = "edit" }; screenshot("04d-config-edit")
-            main { Ui.profileSheet = null; Ui.profileSheetMode = ""; Ui.showAdd() }; screenshot("05-add-sheet")
+            main { Ui.profileSheet = null; Ui.profileSheetMode = ""; Ui.editId = App.profiles.first { it.name == "Amsterdam 01" }.id; Nav.open("edit") }; screenshot("04d-config-edit")
+            main { Nav.back() }
+            // field-by-field editing: a subscription config becomes a manual copy, a manual one changes in place
+            val subCfg = App.profiles.first { it.name == "Helsinki Trojan" }
+            val f1 = HashMap(App.editable(subCfg.id)!!)
+            assertEquals("editor shows the stored values", listOf("fi.example.com", "443", "secret", "tls", "fi.example.com"), listOf(f1["address"], f1["port"], f1["password"], f1["tls.type"], f1["tls.sni"]))
+            assertEquals("saving without changes does nothing", "SAME", runOnMain { App.editFields(subCfg.id, f1) }.code)
+            f1["address"] = "198.51.100.20"; f1["port"] = "8443"; f1["transport.type"] = "ws"; f1["transport.path"] = "/edited"; f1["name"] = "Edited copy"
+            val count = App.profiles.size
+            assertEquals("a subscription config is saved as a copy", "COPIED", runOnMain { App.editFields(subCfg.id, f1) }.code)
+            val copy = App.profiles.first { it.name == "Edited copy" }
+            assertEquals("copy: one more config", count + 1, App.profiles.size)
+            assertEquals("copy: fields", listOf("198.51.100.20", 8443, "Trojan · WS · TLS", null), listOf(copy.address, copy.port, copy.desc, copy.subId))
+            assertEquals("the original is untouched", "fi.example.com", App.profiles.first { it.id == subCfg.id }.address)
+            val f2 = HashMap(App.editable(copy.id)!!); f2["port"] = "0"
+            assertTrue("an invalid port is rejected", !runOnMain { App.editFields(copy.id, f2) }.ok)
+            f2["port"] = "2053"; f2["tls.type"] = "none"
+            assertEquals("a manual config is changed in place", "", runOnMain { App.editFields(copy.id, f2) }.code)
+            assertEquals("in place: same count, new values", listOf(count + 1, 2053, "Trojan · WS"), listOf(App.profiles.size, App.profile(copy.id)!!.port, App.profile(copy.id)!!.desc))
+            assertTrue("the share link follows the edit", App.links(listOf(copy.id)).startsWith("trojan://secret@198.51.100.20:2053?"))
+            main { App.delete(listOf(copy.id)) }
+            main { Ui.showAdd() }; screenshot("05-add-sheet")
             main { Ui.addSheet = false }; Thread.sleep(600); main { Ui.showAdd("manual") }; screenshot("05b-add-manual")
             main { Ui.addSheet = false }; Thread.sleep(600); main { Ui.showAdd("sub") }; screenshot("05c-add-subscription")
             main { Ui.addSheet = false; Nav.go("subs") }; screenshot("06-subscriptions")

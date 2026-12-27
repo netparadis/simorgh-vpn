@@ -16,6 +16,7 @@ import com.simorgh.vpn.core.Geo
 import com.simorgh.vpn.core.JArr
 import com.simorgh.vpn.core.JObj
 import com.simorgh.vpn.core.Json
+import com.simorgh.vpn.core.LinkBuilder
 import com.simorgh.vpn.core.LinkParser
 import com.simorgh.vpn.core.Settings
 import com.simorgh.vpn.core.SingboxConfig
@@ -329,6 +330,45 @@ object App {
             np["raw"] = LinkParser.renameRaw(np, np.s("name"))
             np.remove("country"); np.remove("countrySrc")
         }
+        store.profiles[idx] = np
+        store.save()
+        fillCountries(listOf(np), false)
+        refresh()
+        if (status.state == "connected" && status.profileId == id) connect(id)
+        return Outcome(true)
+    }
+
+    /** The fields of a config for the editor ("tls.sni" -> text), or null when it has no editable fields. */
+    fun editable(id: String): Map<String, String>? {
+        val p = store.find(id) ?: return null
+        if (p.s("protocol") == "custom") return null
+        return LinkBuilder.toFlat(p).also { it["name"] = Geo.cleanName(p.s("name")) }
+    }
+
+    /**
+     * Saves fields edited in the editor. A config that belongs to a subscription is left alone (the next
+     * update would overwrite it); the edited version is stored as a separate manual config instead.
+     * @return code "SAME" (nothing changed), "COPIED" (saved as a manual copy) or "" (saved in place)
+     */
+    fun editFields(id: String, fields: Map<String, String>): Outcome {
+        val p = store.find(id) ?: return Outcome(false)
+        val flat = HashMap(fields)
+        if ((flat["name"] ?: "").trim().let { it.isEmpty() || it == Geo.cleanName(p.s("name")) }) flat["name"] = p.s("name")
+        val np = try { LinkBuilder.apply(p, flat) } catch (e: Exception) { return Outcome(false, "BAD_CONFIG", e.message ?: "") }
+        val before = try { LinkBuilder.apply(p, LinkBuilder.toFlat(p)).s("raw") } catch (e: Exception) { "" }
+        if (np.s("raw") == before) return Outcome(true, "SAME")
+        val idx = store.profiles.indexOf(p)
+        if (p.s("subId").isNotEmpty()) {
+            np["id"] = LinkParser.newId()
+            store.profiles.add(idx + 1, np)
+            store.save()
+            fillCountries(listOf(np), false)
+            refresh()
+            return Outcome(true, "COPIED")
+        }
+        np["favorite"] = p.b("favorite")
+        if (np.s("address") == p.s("address")) for (k in listOf("country", "countrySrc")) if (p[k] != null) np[k] = p[k]
+        pings.remove(id)
         store.profiles[idx] = np
         store.save()
         fillCountries(listOf(np), false)

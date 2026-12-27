@@ -201,7 +201,7 @@ private fun ProfileSheet(p: ProfileView, onClose: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         SheetAction(R.drawable.ic_l_activity, tr("test_latency")) { App.ping(listOf(p.id)); onClose() }
         SheetAction(R.drawable.ic_l_star, tr(if (p.favorite) "unfavorite" else "favorite")) { App.favorite(p.id, !p.favorite); onClose() }
-        SheetAction(R.drawable.ic_l_pencil, tr("edit")) { Ui.profileSheetMode = "edit" }
+        SheetAction(R.drawable.ic_l_pencil, tr("edit")) { if (p.protocol == "custom") Ui.profileSheetMode = "edit" else { onClose(); Ui.editId = p.id; Nav.open("edit") } }
         SheetAction(R.drawable.ic_l_copy, tr("copy_link")) { App.copy(App.links(listOf(p.id))); Toasts.show(Strings.get("copied", lang), "ok"); onClose() }
         SheetAction(R.drawable.ic_l_qr_code, tr("show_qr")) { Ui.profileSheetMode = "qr" }
         SheetAction(R.drawable.ic_l_share_2, tr("share")) { Ui.share?.invoke(p.name, App.links(listOf(p.id))); onClose() }
@@ -211,7 +211,7 @@ private fun ProfileSheet(p: ProfileView, onClose: () -> Unit) {
 }
 
 @Composable
-private fun EditSheet(p: ProfileView, onClose: () -> Unit) {
+fun EditSheet(p: ProfileView, onClose: () -> Unit) {
     val lang = LocalLang.current
     var name by remember { mutableStateOf(p.name) }
     var raw by remember { mutableStateOf(App.rawOf(p.id)) }
