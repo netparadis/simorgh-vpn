@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.VpnService
 import android.os.Handler
 import android.os.Looper
@@ -36,6 +38,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -123,6 +126,13 @@ object App {
     var usageVersion by mutableStateOf(0)
         private set
 
+    /**
+     * Live connection health: "" (fine or not known yet), "offline" (this device has no working internet),
+     * "server" (the internet works but nothing comes back through the VPN server).
+     */
+    var health by mutableStateOf("")
+        private set
+
     /** Set by the visible activity: shows the system VPN consent dialog and returns the answer. */
     @Volatile var vpnPermission: (suspend () -> Boolean)? = null
 
@@ -153,6 +163,7 @@ object App {
             }
             syncFromService()
             scope.launch { delay(1500); autoUpdateSubs() }
+            startHealth()
         }
     }
 
@@ -641,6 +652,7 @@ object App {
     }
 
     private fun onVpnEvent(ev: JSONObject) {
+        healthKick.trySend(Unit)
         when (ev.optString("state")) {
             "starting" -> if (status.state == "connecting") status = status.copy(stage = ev.optString("stage"))
             "connected" -> {
@@ -764,6 +776,67 @@ object App {
             }
         }
         return null
+    }
+
+    // ---------------------------------------------------------------- connection health
+    private val healthKick = Channel<Unit>(Channel.CONFLATED)
+    private var uiVisible = false
+    private var healthFails = 0
+    private var lastState = ""
+
+    /** Watches the network and the tunnel, so the home screen can say what is wrong the moment it goes wrong. */
+    private fun startHealth() {
+        try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) { healthKick.trySend(Unit) }
+                override fun onLost(network: Network) { healthKick.trySend(Unit) }
+            })
+        } catch (e: Exception) {
+            Logs.add("app", "network callback: ${e.message}")
+        }
+        scope.launch {
+            while (isActive) {
+                try { checkHealth() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { Logs.add("app", "health check: $e") }
+                // quick rounds while something is wrong (to notice recovery at once), relaxed ones otherwise
+                val wait = if (!uiVisible && !status.connected) 120000L else if (health.isNotEmpty() || healthFails > 0) 3000L else if (uiVisible) 10000L else 45000L
+                withTimeoutOrNull(wait) { healthKick.receive() }
+            }
+        }
+    }
+
+    private fun setHealth(h: String) {
+        if (h == health) return
+        Logs.add("app", "connection health: " + h.ifEmpty { "ok" })
+        health = h
+    }
+
+    private suspend fun checkHealth() {
+        val st = status
+        if (st.state != lastState) { lastState = st.state; healthFails = 0 }
+        if (st.state == "connecting" || st.state == "disconnecting") { setHealth(""); return }
+        if (!Net.online(ctx)) { setHealth("offline"); return }
+        if (st.connected) {
+            val url = settings.s("testUrl").ifEmpty { "http://www.gstatic.com/generate_204" }
+            val ms = withContext(Dispatchers.IO) { Net.quick(st.port, url) }
+            if (status.state != "connected" || status.since != st.since) return
+            if (ms > 0) {
+                healthFails = 0
+                setHealth("")
+                if (status.delay <= 0 || Math.abs(status.delay - ms) > 15) status = status.copy(delay = ms)
+                return
+            }
+            if (++healthFails < 2) return
+            val p = store.find(st.profileId)
+            val tcp = p != null && p.s("protocol") !in UDP_ONLY && p.s("protocol") != "custom"
+            val direct = withContext(Dispatchers.IO) { Net.internetOk(if (tcp) p!!.s("address") else "", if (tcp) p!!.i("port") else 0) }
+            if (status.state != "connected" || status.since != st.since) return
+            setHealth(if (direct) "server" else "offline")
+        } else {
+            if (!uiVisible) return
+            val ok = withContext(Dispatchers.IO) { Net.internetOk() }
+            if (status.state == "disconnected") setHealth(if (ok) "" else "offline")
+        }
     }
 
     // ---------------------------------------------------------------- latency tests
@@ -893,6 +966,8 @@ object App {
     fun usageNames(): Map<String, Pair<String, String?>> = profiles.associate { it.id to Pair(it.name, it.country) }
 
     fun onUiVisible() {
+        uiVisible = true
+        healthKick.trySend(Unit)
         syncFromService()
         if (settings.b("autoConnect") && status.state == "disconnected" && status.errorCode == null && store.profiles.isNotEmpty() && !autoConnectDone) {
             autoConnectDone = true
@@ -904,6 +979,7 @@ object App {
     private var autoConnectDone = false
 
     fun onUiHidden() {
+        uiVisible = false
         if (!inited) return
         usage.flush()
         store.saveNow()

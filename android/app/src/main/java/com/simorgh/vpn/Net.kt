@@ -91,6 +91,30 @@ object Net {
         return -1
     }
 
+    /** One quick round trip through a proxy port, with a second address as a fallback. Used for live health checks. */
+    fun quick(port: Int, url: String): Int {
+        val a = measure(port, url, 4000)
+        return if (a > 0) a else measure(port, "https://www.google.com/generate_204", 3500)
+    }
+
+    /**
+     * Is the internet reachable without the VPN? The app's own sockets never enter the tunnel, so this
+     * tests the device's real connection. Any one of a few well-known addresses (one of them inside Iran)
+     * answering is enough; they are tried at the same time.
+     */
+    fun internetOk(extraHost: String = "", extraPort: Int = 0): Boolean {
+        val targets = arrayListOf("1.1.1.1" to 443, "8.8.8.8" to 53, "9.9.9.9" to 53, "178.22.122.100" to 53)
+        if (extraHost.isNotEmpty() && extraPort > 0) targets.add(extraHost to extraPort)
+        val ok = java.util.concurrent.atomic.AtomicBoolean(false)
+        val done = java.util.concurrent.CountDownLatch(targets.size)
+        val any = java.util.concurrent.CountDownLatch(1)
+        for ((h, p) in targets) Thread {
+            try { if (tcpPing(h, p, 2500) > 0) { ok.set(true); any.countDown() } } finally { done.countDown(); if (done.count == 0L) any.countDown() }
+        }.apply { isDaemon = true }.start()
+        any.await(3500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        return ok.get()
+    }
+
     fun tcpPing(host: String, port: Int, timeoutMs: Int): Int = try {
         val t0 = System.nanoTime()
         Socket().use { it.connect(InetSocketAddress(host, port), timeoutMs) }

@@ -121,6 +121,8 @@ async function main() {
         for (let i = 0; i < 3 && !r; i++) { try { r = await nu.request(targetUrl, { proxyPort: st.port, timeout: 8000 }); } catch (e) { lastErr = e; await nu.sleep(400); } }
         if (!r) throw lastErr;
         assert.strictEqual(r.status, 200); assert.ok(r.body.toString().startsWith('simorgh-ok'), 'body mismatch');
+        // the direct door (used to tell "my internet is down" from "the server is down") answers too
+        const dr = await nu.request(targetUrl, { proxyPort: engine.directPort, timeout: 6000 }); assert.strictEqual(dr.status, 200, 'direct door');
         console.log('  ok   ' + label + '  ' + r.ms + 'ms'); pass++;
       } catch (e) {
         fail++; console.log('  FAIL ' + label + ' -> ' + (e.detail || e.message));

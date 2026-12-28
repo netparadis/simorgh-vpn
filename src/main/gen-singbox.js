@@ -204,6 +204,8 @@ function buildSingbox(profile, s, o) {
 
   // ---- route
   const rules = [];
+  // a local door straight to the "direct" outbound: lets the app tell "my internet is down" from "the server is down"
+  if (o.directPort && !chain) { cfg.inbounds.push({ type: 'mixed', tag: 'direct-in', listen: '127.0.0.1', listen_port: o.directPort }); rules.push({ inbound: ['direct-in'], outbound: 'direct' }); }
   // the cores' own traffic (including their DNS) must leave directly and never be re-captured
   if (o.tun && o.directProcesses && o.directProcesses.length) rules.push(Object.assign(procMatch(o.directProcesses), { outbound: 'direct' }));
   if (s.sniffing !== false || o.tun) rules.push({ action: 'sniff' });

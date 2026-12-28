@@ -32,6 +32,7 @@ const linkbuild = require('./linkbuild');
 const { fetchSubscription } = require('./subscription');
 const { testProfiles } = require('./ping');
 const netinfo = require('./netinfo');
+const nu = require('./netutil');
 const geo = require('./geo');
 const autostart = require('./autostart');
 const { isAdmin, relaunchAsAdmin } = require('./winutil');
@@ -131,6 +132,50 @@ async function updateSub(sub) {
   store.save();
   fillCountries(res.profiles);
   return { count: res.profiles.length };
+}
+
+// ---- connection health: is it my internet, or the server? Kept current while the window is open.
+let health = ''; let healthFails = 0; let healthTimer = null; let healthBusy = false;
+function setHealth(h) { if (h !== health) { health = h; engine.setStatus({ health: h }); } }
+/** Is the internet reachable without the proxy? Through the core's direct door when there is one (needed in TUN mode). */
+async function directOk(viaPort) {
+  if (viaPort) {
+    const tries = ['http://cp.cloudflare.com/generate_204', 'http://www.gstatic.com/generate_204', 'http://www.aparat.com/'].map((u) => nu.request(u, { proxyPort: viaPort, timeout: 3500, maxBytes: 65536 }).then((r) => { if (!(r.status > 0 && r.status < 500)) throw new Error('bad'); return true; }));
+    return Promise.any(tries).catch(() => false);
+  }
+  const tries = [['1.1.1.1', 443], ['8.8.8.8', 53], ['9.9.9.9', 53], ['178.22.122.100', 53]].map(([h, p]) => nu.tcpPing(h, p, 2500).then((ms) => { if (!(ms > 0)) throw new Error('down'); return true; }));
+  return Promise.any(tries).catch(() => false);
+}
+async function tunnelDelay(port) {
+  for (const u of [store.settings.testUrl || 'http://www.gstatic.com/generate_204', 'https://www.google.com/generate_204']) {
+    try { const r = await nu.request(u, { proxyPort: port, timeout: 4000 }); if (r.status >= 200 && r.status < 400) return r.ms; } catch { /* next */ }
+  }
+  return -1;
+}
+async function checkHealth() {
+  if (healthBusy) return; healthBusy = true;
+  try {
+    const st = engine.getStatus();
+    if (st.state === 'connected') {
+      const d = await tunnelDelay(st.port);
+      const now = engine.getStatus(); if (now.state !== 'connected' || now.since !== st.since) return;
+      if (d > 0) { healthFails = 0; setHealth(''); if (Math.abs((now.delay || 0) - d) > 15 || now.delay <= 0) engine.setStatus({ delay: d }); return; }
+      if (++healthFails < 2) return;
+      const ok = await directOk(engine.directPort || 0);
+      const again = engine.getStatus(); if (again.state !== 'connected' || again.since !== st.since) return;
+      setHealth(ok ? 'server' : 'offline');
+    } else if (st.state === 'disconnected') {
+      healthFails = 0;
+      // with the kill switch holding the network, "no internet" is expected and already explained
+      if (st.killSwitch) { setHealth(''); return; }
+      setHealth(await directOk(0) ? '' : 'offline');
+    }
+  } catch { /* try again next round */ } finally { healthBusy = false; scheduleHealth(); }
+}
+function scheduleHealth(soon) {
+  clearTimeout(healthTimer);
+  const visible = win && !win.isDestroyed() && win.isVisible() && !win.isMinimized();
+  healthTimer = setTimeout(checkHealth, soon ? 600 : health || healthFails ? 3500 : visible ? 10000 : 60000);
 }
 
 async function afterConnect() {
@@ -439,7 +484,9 @@ function createWindow() {
   win.setMenuBarVisibility(false);
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.once('ready-to-show', () => { if (!flag('hidden') && !flag('screenshots')) win.show(); });
-  win.on('show', () => updateTray());
+  win.on('show', () => { updateTray(); scheduleHealth(true); });
+  win.on('restore', () => scheduleHealth(true));
+  win.on('focus', () => { if (health) scheduleHealth(true); });
   win.on('close', (e) => {
     try { store.setState('bounds2', win.getBounds()); } catch { /* ignore */ }
     if (!quitting && store.settings.minimizeToTray && tray) { e.preventDefault(); win.hide(); }
@@ -496,7 +543,7 @@ async function quitApp() {
 }
 
 let lastState = '';
-engine.on('status', (st) => { push('status', st); updateTray(); if (st.state !== lastState) { lastState = st.state; store.setState('status', st.state); } });
+engine.on('status', (st) => { push('status', st); updateTray(); if (st.state !== lastState) { lastState = st.state; healthFails = 0; if (st.state !== 'connected' && st.state !== 'disconnected') setHealth(''); scheduleHealth(true); store.setState('status', st.state); } });
 let usageRef = { since: 0, up: 0, down: 0, t: 0 };
 engine.on('stats', (x) => {
   push('stats', x);

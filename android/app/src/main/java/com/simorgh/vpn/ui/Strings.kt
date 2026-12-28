@@ -57,7 +57,12 @@ object Strings {
         "err_start" to ("اتصال برقرار نشد" to "Could not connect"),
         "err_generic" to ("خطا در اتصال" to "Connection error"),
         "no_reply_title" to ("سرور پاسخ نمی‌دهد" to "The server is not responding"),
-        "no_reply_text" to ("تونل برقرار است ولی از این سرور پاسخی نمی‌آید. کانفیگ دیگری را امتحان کنید." to "The tunnel is up but nothing comes back from this server. Try another config."),
+        "no_reply_text" to ("اینترنت شما وصل است ولی از این سرور پاسخی نمی‌آید. کانفیگ دیگری را امتحان کنید." to "Your internet works, but nothing comes back from this server. Try another config."),
+        "net_offline_title" to ("اینترنت قطع است" to "No internet connection"),
+        "net_offline_text" to ("اتصال اینترنت این دستگاه برقرار نیست یا مشکل دارد. Wi‑Fi یا دادهٔ همراه را بررسی کنید." to "This device is offline or its connection is not working. Check Wi‑Fi or mobile data."),
+        "net_back" to ("اتصال دوباره برقرار شد" to "Connection is back"),
+        "chip_offline" to ("اینترنت قطع است" to "No internet"),
+        "chip_server" to ("سرور پاسخ نمی‌دهد" to "Server not responding"),
 
         // common
         "cancel" to ("انصراف" to "Cancel"),

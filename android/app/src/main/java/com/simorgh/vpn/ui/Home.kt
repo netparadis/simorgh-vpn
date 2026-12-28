@@ -40,6 +40,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -121,7 +122,14 @@ fun HomeScreen() {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 AnimatedVisibility(st.errorCode != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { ErrorBanner(st) }
                 // the tunnel is up but nothing comes back through it: tell the user instead of looking "connected"
-                AnimatedVisibility(st.connected && st.delay < 0 && st.ip.isEmpty(), enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { NoReplyBanner() }
+                val health = App.health
+                AnimatedVisibility(st.connected && health == "server", enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { NoReplyBanner() }
+                // this device itself has no working internet (shown whether or not the VPN is on)
+                AnimatedVisibility(health == "offline" && !st.busy, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) { OfflineBanner() }
+                // say so when things are fine again
+                val lang = LocalLang.current
+                var last by remember { mutableStateOf("") }
+                LaunchedEffect(health) { if (last.isNotEmpty() && health.isEmpty()) Toasts.show(Strings.get("net_back", lang), "ok"); last = health }
             }
 
             // ---- power button
@@ -155,7 +163,7 @@ fun HomeScreen() {
                             Spacer(Modifier.width(8.dp))
                             // a failed latency probe is not shown as "failed" when the exit IP could still be looked up through the tunnel
                             val live = st.connected && st.profileId == sel.id
-                            val ms = if (live && st.delay > 0) st.delay else if (live && st.delay < 0 && st.ip.isNotEmpty()) null else if (live && st.delay != 0) st.delay else App.pings[sel.id]
+                            val ms = if (live && App.health.isNotEmpty()) -1 else if (live && st.delay > 0) st.delay else if (live) null else App.pings[sel.id]
                             PingBadge(ms, App.pinging.contains(sel.id) || (st.connected && st.delay == 0 && st.profileId == sel.id))
                             Spacer(Modifier.width(6.dp))
                             Forward()
@@ -194,7 +202,7 @@ private fun StatusChip(st: Status, modifier: Modifier) {
     val lang = LocalLang.current
     val now = rememberNow(st.connected)
     val (icon, tint, text) = when (st.state) {
-        "connected" -> Triple(R.drawable.ic_l_shield_check, pal.greenText, Fmt.clock(maxOf(0L, (now - st.since) / 1000), lang))
+        "connected" -> if (App.health.isNotEmpty()) Triple(R.drawable.ic_l_triangle_alert, pal.amberText, tr(if (App.health == "offline") "chip_offline" else "chip_server")) else Triple(R.drawable.ic_l_shield_check, pal.greenText, Fmt.clock(maxOf(0L, (now - st.since) / 1000), lang))
         "connecting" -> Triple(R.drawable.ic_l_shield, pal.amberText, tr(when (st.stage) { "tun" -> "stage_tun"; else -> "stage_core" }))
         "disconnecting" -> Triple(R.drawable.ic_l_shield, pal.amberText, tr("disconnecting"))
         else -> Triple(R.drawable.ic_l_shield_off, pal.muted, tr("not_protected"))
@@ -231,10 +239,23 @@ private fun ErrorBanner(st: Status) {
 }
 
 @Composable
-private fun NoReplyBanner() {
+private fun OfflineBanner() {
     val shape = RoundedCornerShape(16.dp)
     Row(Modifier.padding(bottom = 10.dp).fillMaxWidth().clip(shape).background(pal.surface).border(1.dp, pal.amber.copy(alpha = 0.45f), shape).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Ic(R.drawable.ic_l_wifi_off, pal.amberText, 20.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Txt(tr("net_offline_title"), size = 13.sp, weight = FontWeight.SemiBold, color = pal.amberText)
+            Txt(tr("net_offline_text"), size = 12.sp, color = pal.muted)
+        }
+    }
+}
+
+@Composable
+private fun NoReplyBanner() {
+    val shape = RoundedCornerShape(16.dp)
+    Row(Modifier.padding(bottom = 10.dp).fillMaxWidth().clip(shape).background(pal.surface).border(1.dp, pal.amber.copy(alpha = 0.45f), shape).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Ic(R.drawable.ic_l_triangle_alert, pal.amberText, 20.dp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Txt(tr("no_reply_title"), size = 13.sp, weight = FontWeight.SemiBold, color = pal.amberText)

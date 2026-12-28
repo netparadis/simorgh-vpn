@@ -269,13 +269,14 @@ class Engine extends EventEmitter {
     if (tun) this.log('app', `TUN adapter ${variant.tunName}, address ${variant.tunAddr4}, mtu ${variant.tunMtu}, stack ${variant.tunStack}`);
       this.setStatus({ stage: 'core' });
       const mixedPort = await this.pickPort(s.mixedPort || 10808);
-      const [apiPort, relayPort, clash2] = await nu.getFreePorts(3);
+      const [apiPort, relayPort, clash2, directPort] = await nu.getFreePorts(4);
+      this.directPort = directPort;
       const directProcesses = [...this.coreNames(), this.ctx.appExeName].filter(Boolean);
       const serverDomains = [profile.address];
       const common = { ruleSetDir: path.join(this.ctx.coresDir, 'rule-sets'), directProcesses, serverDomains, tunName: this.tunName || TUN_NAME, tunAddr4: variant.tunAddr4, tunAddr6: variant.tunAddr6 };
       let mainRec; let tunRec = null; let tunApiPort = 0;
       if (pick.core === 'xray') {
-        const cfg = genX.buildXray(profile, s, { mixedPort, metricsPort: apiPort, relayPort });
+        const cfg = genX.buildXray(profile, s, { mixedPort, metricsPort: apiPort, relayPort, directPort });
         mainRec = this.spawnCore('xray', cfg);
         if (tun) {
           const c2 = genS.buildSingbox(null, s, Object.assign({ tun: true, chainSocksPort: mixedPort, clashPort: clash2 }, common));
@@ -284,7 +285,7 @@ class Engine extends EventEmitter {
         }
         this.statsSrc = { type: 'xray', port: apiPort };
       } else {
-        const cfg = genS.buildSingbox(profile, s, Object.assign({ mixedPort, clashPort: apiPort, tun }, common));
+        const cfg = genS.buildSingbox(profile, s, Object.assign({ mixedPort, clashPort: apiPort, tun, directPort }, common));
         mainRec = this.spawnCore('singbox', cfg);
         if (tun) { tunRec = mainRec; tunApiPort = apiPort; }
         this.statsSrc = { type: 'singbox', port: apiPort };

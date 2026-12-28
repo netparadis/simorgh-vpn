@@ -386,7 +386,10 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       pill.className = 'pill busy'; pill.innerHTML = `<span class="spinner" style="border-top-color:var(--amber)"></span><span>${s.state === 'connecting' && s.attempt > 1 ? t('tunRetry', { n: num(s.attempt) }) : s.state === 'connecting' && s.stage ? t('stage_' + s.stage) : t(s.state)}</span>`;
     } else { pill.className = 'pill off'; pill.innerHTML = `<span class="dot"></span><span>${t('notProtected')}</span>`; }
     const kb = $('#ksBanner');
-    if (kb) kb.innerHTML = s.killSwitch && s.state === 'disconnected' ? `<div class="ks-banner">${ic('shield-alert')}<span>${t('ksBlocked')}</span><button class="btn" data-act="ks-release">${t('ksRelease')}</button></div>` : '';
+    if (kb) kb.innerHTML = s.killSwitch && s.state === 'disconnected' ? `<div class="ks-banner">${ic('shield-alert')}<span>${t('ksBlocked')}</span><button class="btn" data-act="ks-release">${t('ksRelease')}</button></div>`
+      : s.health === 'offline' ? `<div class="ks-banner net">${ic('wifi-off')}<span><b>${t('netOffline')}</b><small>${t('netOfflineD')}</small></span></div>`
+      : s.health === 'server' && s.state === 'connected' ? `<div class="ks-banner net">${ic('triangle-alert')}<span><b>${t('netServer')}</b><small>${t('netServerD')}</small></span><button class="btn" data-act="go-locations">${t('locations')}</button></div>` : '';
+    if (S.lastHealth && !s.health && s.state !== 'connecting') toast('ok', t('netBack')); S.lastHealth = s.health || '';
   }
   function updateHome() {
     if (!$('#homeCard')) return;
@@ -723,6 +726,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     theme: async () => { await setS({ theme: document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' }); renderAll(); },
     lang: async () => { await setS({ language: st().language === 'fa' ? 'en' : 'fa' }); renderAll(); },
     'set-mode': async (el) => { if (st().mode === el.dataset.v) return; await setS({ mode: el.dataset.v }); updateHome(); },
+    'go-locations': () => go('locations'),
     'ks-release': async (el) => { if (el) el.disabled = true; toast('info', t('ksReleasing')); const r = await api.invoke('conn:releaseKs') || {}; if (r.ok) toast('ok', t('ksReleased')); else { toast('err', t('ksReleaseFail')); if (el) el.disabled = false; } },
     'ks-use-tun': async () => { await setS({ mode: 'tun', killSwitch: true }); renderSettingsKeepScroll(); },
     'vpn-settings': () => api.invoke('vpn:settings'), 'add-camera': async () => reportImport(await api.invoke('import:qrCamera')),

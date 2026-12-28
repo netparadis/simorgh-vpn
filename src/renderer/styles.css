@@ -457,3 +457,7 @@ html.android ::-webkit-scrollbar { width: 0; height: 0; }
 .ed-note { display: flex; gap: 10px; background: var(--primary-soft); border-radius: 14px; padding: 11px 12px; font-size: 12.5px; color: var(--text-2); margin-top: 6px; } .ed-note .ic { width: 17px; height: 17px; color: var(--primary); flex: none; margin-top: 2px; }
 .ed-link { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 14px; padding: 13px 14px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); font-weight: 600; font-size: 13.5px; } .ed-link .ic { width: 17px; height: 17px; color: var(--primary); }
 .ed-err { color: var(--red-text); font-size: 12.5px; margin-top: 10px; }
+.ks-banner.net .ic { flex: none; }
+.ks-banner.net { background: color-mix(in srgb, var(--amber) 14%, var(--surface)); box-shadow: var(--shadow); color: var(--amber-text); border-color: color-mix(in srgb, var(--amber) 35%, transparent); padding: 8px 14px; }
+.ks-banner.net span { display: flex; flex-direction: column; line-height: 1.5; } .ks-banner.net small { font-weight: 500; font-size: 11.5px; opacity: .85; }
+.ks-banner.net .btn { background: var(--amber); color: #2a1c00; }

@@ -257,6 +257,11 @@ function buildXray(profile, s, o) {
     cfg.outbounds.push({ tag: 'dns-out', protocol: 'dns' });
     cfg.routing.rules.unshift({ type: 'field', inboundTag: ['mixed-in'], port: '53', outboundTag: 'dns-out' });
   }
+  if (o.directPort) {
+    // a local door straight to the "direct" outbound: lets the app tell "my internet is down" from "the server is down"
+    cfg.inbounds.push({ tag: 'direct-in', listen: '127.0.0.1', port: o.directPort, protocol: 'mixed', settings: { auth: 'noauth', udp: false } });
+    cfg.routing.rules.unshift({ type: 'field', inboundTag: ['direct-in'], outboundTag: 'direct' });
+  }
   if (o.metricsPort) {
     cfg.stats = {};
     cfg.policy = { system: { statsOutboundUplink: true, statsOutboundDownlink: true } };

@@ -135,14 +135,15 @@ test('usage accounting', () => {
   const os = require('os'); const fs = require('fs');
   const { Usage, dayKey } = require('../src/main/usage');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'simorgh-usage-'));
-  const u = new Usage(dir); const now = new Date(2026, 11, 25, 10, 30); const yest = new Date(2026, 11, 24, 23, 59);
+  const u = new Usage(dir); // relative to today: hourly history is only kept for a few days
+  const now = new Date(); now.setHours(10, 30, 0, 0); const yest = new Date(now.getTime() - 86400000); yest.setHours(23, 59, 0, 0);
   u.add({ id: 'a', name: 'A', country: 'DE' }, 100, 1000, 1, now); u.add({ id: 'a', name: 'A' }, 50, 500, 1, now); u.add({ id: 'b', name: 'B "q"' }, 10, 20, 1, yest); u.session({ id: 'a', name: 'A' });
   const d = u.data.days[dayKey(now)];
   assert.deepStrictEqual([d.up, d.down, d.secs, d.by.a.down], [150, 1500, 2, 1500]);
-  assert.strictEqual(u.data.days['2026-12-24'].by.b.up, 10); assert.strictEqual(u.data.hours['2026-12-25T10'].down, 1500);
+  assert.strictEqual(u.data.days[dayKey(yest)].by.b.up, 10); assert.strictEqual(u.data.hours[dayKey(now) + 'T10'].down, 1500);
   assert.strictEqual(u.data.profiles.a.sessions, 1); assert.strictEqual(u.data.profiles.a.country, 'DE');
   u.flush(); const u2 = new Usage(dir); assert.strictEqual(u2.data.profiles.a.down, 1500);
-  assert.ok(u2.csv().includes('2026-12-25,1500,150,2') && u2.csv().includes('B ""q""'));
+  assert.ok(u2.csv().includes(dayKey(now) + ',1500,150,2') && u2.csv().includes('B ""q""'));
   u.add({ id: 'old', name: 'old' }, 1, 1, 1, new Date(2020, 0, 1)); u.prune(now); assert.strictEqual(u.data.days['2020-01-01'], undefined);
 });
 test('field editor: links are rebuilt losslessly and edits land in the right place', () => {

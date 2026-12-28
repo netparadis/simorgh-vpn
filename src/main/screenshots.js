@@ -120,6 +120,13 @@ async function run({ usage, win, engine, store, dir, pushData, app }) {
     // (the demo config belongs to a subscription, so the edit is stored as a manual copy next to it)
     checks.editFieldsSaved = (await js("window.__ui.state.data.profiles.filter((x) => x.address === '203.0.113.50' && x.port === 2096 && !x.subId).length")) === 1 && !(await js("!!document.querySelector('.dialog.ed')"));
     await js("document.querySelector('.scrim') && document.querySelector('.scrim').dispatchEvent(new MouseEvent('mousedown',{bubbles:true}))");
+    // connection-health notices on the home screen
+    await js("window.__ui.go('home'); window.__ui.onStatus(Object.assign({}, window.__ui.state.status, { state: 'disconnected', health: 'offline', killSwitch: false }))"); await wait(500);
+    await shot('18-net-offline');
+    await js("window.__ui.onStatus(Object.assign({}, window.__ui.state.status, { state: 'connected', since: Date.now() - 65000, health: 'server' }))"); await wait(500);
+    await shot('19-server-not-responding');
+    checks.healthNotice = await js("!!document.querySelector('.ks-banner.net')");
+    await js("window.__ui.onStatus(Object.assign({}, window.__ui.state.status, { health: '' }))"); await wait(300);
     const errs = await js('window.__errors || []');
     const failed = Object.keys(checks).filter((k) => !checks[k]);
     console.log('clipboard checks', JSON.stringify(checks));

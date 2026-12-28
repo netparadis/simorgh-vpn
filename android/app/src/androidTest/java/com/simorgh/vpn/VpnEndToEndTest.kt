@@ -93,6 +93,7 @@ class VpnEndToEndTest {
         Cores.stop("server")
         shell("wm size reset")
         shell("wm density reset")
+        shell("svc wifi enable"); shell("svc data enable")
     }
 
     private fun dumpLogs(why: String) {
@@ -325,12 +326,30 @@ class VpnEndToEndTest {
             val dead = App.profiles.first { it.name == "Amsterdam 01" }
             main { App.select(dead.id) }
             waitFor("switched to the dead server", 60000) { App.status.connected && App.status.profileId == dead.id }
-            waitFor("no reply detected", 90000) { App.status.delay < 0 }
+            waitFor("dead server reported as \"server not responding\" (the device's internet is fine)", 90000) { App.health == "server" }
             assertTrue("no exit address for a dead server", App.status.ip.isEmpty())
             screenshot("22-server-not-responding")
 
             main { App.disconnect() }
             waitFor("disconnected at the end", 15000) { App.status.state == "disconnected" && SimorghVpnService.state == "idle" }
+
+            // live health: a working server is "ok"; when the device loses its network the app says so, and recovers by itself
+            val good = App.profiles.first { it.name == "Emulator Test" }
+            main { App.connect(good.id) }
+            waitFor("connected to the working server", 60000) { App.status.connected && App.status.delay > 0 }
+            assertEquals("healthy while connected", "", App.health)
+            shell("svc wifi disable"); shell("svc data disable")
+            try {
+                waitFor("loss of the device's network noticed while connected", 40000) { App.health == "offline" }
+                screenshot("24-offline-while-connected")
+                main { App.disconnect() }
+                waitFor("disconnected while offline", 15000) { App.status.state == "disconnected" && SimorghVpnService.state == "idle" }
+                waitFor("offline shown while disconnected", 20000) { App.health == "offline" }
+                screenshot("25-offline")
+            } finally {
+                shell("svc wifi enable"); shell("svc data enable")
+            }
+            waitFor("recovery noticed by itself", 120000) { App.health == "" && shell("sh /data/local/tmp/simorgh-fetch.sh").contains(" 204") }
 
             // a config the core rejects: a clear error with the core's own message, and no half-open VPN
             val bad = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.importText("""{"remarks":"Broken","outbounds":[{"protocol":"vless","settings":{"address":"203.0.113.9","port":443,"id":"not-a-uuid"},"streamSettings":{"network":"nope"}}]}""") }
