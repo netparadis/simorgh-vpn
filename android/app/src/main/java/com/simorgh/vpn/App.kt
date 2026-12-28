@@ -805,7 +805,7 @@ object App {
         }
     }
 
-    private fun setHealth(h: String) {
+    private fun markHealth(h: String) {
         if (h == health) return
         Logs.add("app", "connection health: " + h.ifEmpty { "ok" })
         health = h
@@ -814,15 +814,15 @@ object App {
     private suspend fun checkHealth() {
         val st = status
         if (st.state != lastState) { lastState = st.state; healthFails = 0 }
-        if (st.state == "connecting" || st.state == "disconnecting") { setHealth(""); return }
-        if (!Net.online(ctx)) { setHealth("offline"); return }
+        if (st.state == "connecting" || st.state == "disconnecting") { markHealth(""); return }
+        if (!Net.online(ctx)) { markHealth("offline"); return }
         if (st.connected) {
             val url = settings.s("testUrl").ifEmpty { "http://www.gstatic.com/generate_204" }
             val ms = withContext(Dispatchers.IO) { Net.quick(st.port, url) }
             if (status.state != "connected" || status.since != st.since) return
             if (ms > 0) {
                 healthFails = 0
-                setHealth("")
+                markHealth("")
                 if (status.delay <= 0 || Math.abs(status.delay - ms) > 15) status = status.copy(delay = ms)
                 return
             }
@@ -831,11 +831,11 @@ object App {
             val tcp = p != null && p.s("protocol") !in UDP_ONLY && p.s("protocol") != "custom"
             val direct = withContext(Dispatchers.IO) { Net.internetOk(if (tcp) p!!.s("address") else "", if (tcp) p!!.i("port") else 0) }
             if (status.state != "connected" || status.since != st.since) return
-            setHealth(if (direct) "server" else "offline")
+            markHealth(if (direct) "server" else "offline")
         } else {
             if (!uiVisible) return
             val ok = withContext(Dispatchers.IO) { Net.internetOk() }
-            if (status.state == "disconnected") setHealth(if (ok) "" else "offline")
+            if (status.state == "disconnected") markHealth(if (ok) "" else "offline")
         }
     }
 
