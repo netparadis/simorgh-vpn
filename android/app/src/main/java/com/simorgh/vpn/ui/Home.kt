@@ -213,7 +213,7 @@ private fun StatusChip(st: Status, modifier: Modifier) {
     ) {
         Ic(icon, tint, 16.dp)
         Spacer(Modifier.width(8.dp))
-        Txt(text, size = 13.sp, color = if (st.connected) pal.greenText else pal.text2, weight = FontWeight.SemiBold, maxLines = 1, ltr = st.connected)
+        Txt(text, size = 13.sp, color = if (st.connected) tint else pal.text2, weight = FontWeight.SemiBold, maxLines = 1, ltr = st.connected && App.health.isEmpty())
         if (st.connected && st.ip.isNotEmpty()) {
             Box(Modifier.padding(horizontal = 10.dp).width(1.dp).height(14.dp).background(pal.line2))
             Txt(st.ip, size = 12.sp, color = pal.text2, maxLines = 1, ltr = true, mono = true)
