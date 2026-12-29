@@ -5,6 +5,8 @@ import android.os.ParcelFileDescriptor
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.simorgh.vpn.core.b
+import com.simorgh.vpn.core.s
 import com.simorgh.vpn.ui.Nav
 import com.simorgh.vpn.ui.Ui
 import kotlinx.coroutines.runBlocking
