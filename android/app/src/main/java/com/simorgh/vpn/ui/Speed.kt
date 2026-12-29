@@ -69,7 +69,8 @@ fun SpeedSheet(onClose: () -> Unit) {
         val note = when (state) {
             "running" -> tr("speed_running")
             "failed" -> tr("speed_failed")
-            else -> tr(if (viaVpn) "speed_done_vpn" else "speed_done_direct") + " · " + Strings.get("speed_used", lang).replace("{v}", Fmt.bytes(bytes.toDouble(), lang).toString())
+            // the heading already says which path was measured; mixing more Latin words in here scrambles the Persian line
+            else -> Strings.get("speed_used", lang).replace("{v}", Fmt.isolate(Fmt.bytes(bytes.toDouble(), lang).toString()))
         }
         Txt(note, size = 12.5.sp, color = if (state == "failed") pal.redText else pal.muted, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(16.dp))
