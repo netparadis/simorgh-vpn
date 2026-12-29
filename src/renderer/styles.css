@@ -461,3 +461,14 @@ html.android ::-webkit-scrollbar { width: 0; height: 0; }
 .ks-banner.net { background: color-mix(in srgb, var(--amber) 14%, var(--surface)); box-shadow: var(--shadow); color: var(--amber-text); border-color: color-mix(in srgb, var(--amber) 35%, transparent); padding: 8px 14px; }
 .ks-banner.net span { display: flex; flex-direction: column; line-height: 1.5; } .ks-banner.net small { font-weight: 500; font-size: 11.5px; opacity: .85; }
 .ks-banner.net .btn { background: var(--amber); color: #2a1c00; }
+
+/* best server row, home links, speed test */
+.best-row { margin: 2px 16px 8px; padding: 10px 14px; border-radius: 16px; display: flex; align-items: center; gap: 12px; text-align: start; background: linear-gradient(100deg, var(--primary-soft), transparent 70%), var(--surface-2); border: 1px solid color-mix(in srgb, var(--primary) 35%, transparent); position: relative; overflow: hidden; }
+.best-row[hidden] { display: none; } .best-row .ic { width: 20px; height: 20px; color: var(--primary); flex: none; } .best-row span { display: flex; flex-direction: column; line-height: 1.5; } .best-row b { font-size: 13.5px; } .best-row small { font-size: 11.5px; color: var(--muted); }
+.best-row .spin { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--primary-soft); border-top-color: var(--primary); animation: spin .8s linear infinite; flex: none; }
+.home-links { display: flex; gap: 10px; } .home-links .usage-link { flex: 1; min-width: 0; }
+.dialog.speed { text-align: center; max-width: 340px; } .sp-sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+.sp-big { margin-top: 18px; direction: ltr; display: flex; align-items: baseline; justify-content: center; gap: 8px; } .sp-num { font-size: 52px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; } .sp-big small { font-size: 15px; color: var(--muted); font-weight: 700; }
+.sp-mbps { direction: ltr; color: var(--text-2); font-size: 13px; margin-top: 6px; }
+.sp-bar { height: 6px; border-radius: 6px; background: var(--surface-3); margin: 18px 4px 10px; overflow: hidden; direction: ltr; } .sp-bar i { display: block; height: 100%; width: 0; border-radius: 6px; background: linear-gradient(90deg, var(--primary), var(--green)); transition: width .25s linear; }
+.sp-state { font-size: 12.5px; color: var(--muted); min-height: 20px; }

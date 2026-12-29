@@ -33,6 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
@@ -104,6 +106,18 @@ fun LocationsScreen() {
                     for (s in subs) FilterChip(s.name, filter == s.id) { filter = s.id }
                 }
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (list.size >= 2) item(key = "best") {
+                        BestRow(list.size, App.bestRunning) {
+                            App.connectBest(list.map { it.id }) { r ->
+                                when {
+                                    r.ok -> { Toasts.show(Strings.get("best_done", lang).replace("{name}", r.detail).replace("{ms}", Fmt.int(r.count.toLong(), lang)), "ok"); Nav.go("home") }
+                                    r.code == "NONE_WORKING" -> Toasts.show(Strings.get("best_none", lang), "error")
+                                    r.code == "BUSY" -> { }
+                                    else -> Nav.go("home")
+                                }
+                            }
+                        }
+                    }
                     items(list, key = { it.id }) { p ->
                         ProfileRow(
                             p, selected = p.id == App.selectedId, connected = st.connected && st.profileId == p.id,
@@ -144,6 +158,28 @@ fun LocationsScreen() {
         Confirm(tr("delete_title"), Strings.get("delete_many_text", lang).replace("{n}", Fmt.int(ids.size.toLong(), lang)), tr("delete"), onDismiss = { confirmClear = "" }) { App.delete(ids) }
     }
     App.profile(Ui.profileSheet)?.let { p -> ProfileSheet(p) { Ui.profileSheet = null; Ui.profileSheetMode = "" } }
+}
+
+/** "Connect to the fastest": tests the configs of the current list and connects to the best one. */
+@Composable
+private fun BestRow(count: Int, running: Boolean, onClick: () -> Unit) {
+    val lang = LocalLang.current
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(Brush.horizontalGradient(listOf(pal.surface2, pal.primarySoft))).border(1.dp, pal.primary.copy(alpha = 0.4f), shape)
+            .clickable(enabled = !running, onClick = onClick).padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(40.dp).clip(CircleShape).background(pal.primarySoft), contentAlignment = Alignment.Center) {
+            if (running) CircularProgressIndicator(Modifier.size(18.dp), color = pal.primary, strokeWidth = 2.dp) else Ic(R.drawable.ic_l_zap, pal.primary, 20.dp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Txt(tr(if (running) "best_running" else "best_title"), weight = FontWeight.SemiBold, size = 14.sp, maxLines = 1)
+            Txt(Strings.get("best_sub", lang).replace("{n}", Fmt.int(count.toLong(), lang)), size = 11.5.sp, color = pal.muted, maxLines = 1)
+        }
+        if (!running) Forward(pal.primary)
+    }
 }
 
 @Composable

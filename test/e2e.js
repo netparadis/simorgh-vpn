@@ -123,6 +123,7 @@ async function main() {
         assert.strictEqual(r.status, 200); assert.ok(r.body.toString().startsWith('simorgh-ok'), 'body mismatch');
         // the direct door (used to tell "my internet is down" from "the server is down") answers too
         const dr = await nu.request(targetUrl, { proxyPort: engine.directPort, timeout: 6000 }); assert.strictEqual(dr.status, 200, 'direct door');
+        let counted = 0; await nu.request(targetUrl, { proxyPort: st.port, timeout: 6000, onData: (n) => { counted += n; } }); assert.ok(counted > 0, 'byte counting (speed test)');
         console.log('  ok   ' + label + '  ' + r.ms + 'ms'); pass++;
       } catch (e) {
         fail++; console.log('  FAIL ' + label + ' -> ' + (e.detail || e.message));

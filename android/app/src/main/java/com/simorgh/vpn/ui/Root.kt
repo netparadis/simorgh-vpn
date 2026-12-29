@@ -74,6 +74,11 @@ object Ui {
     /** Id of the config whose action sheet is open, and the form it shows ("" | "edit" | "qr"). */
     var profileSheet by mutableStateOf<String?>(null)
     var profileSheetMode by mutableStateOf("")
+    var speedSheet by mutableStateOf(false)
+    /** Saves text to a file the user picks; opens a backup file; offers to pin the home-screen widget. */
+    var saveFile: ((name: String, text: String) -> Unit)? = null
+    var pickBackup: (() -> Unit)? = null
+    var addWidget: (() -> Unit)? = null
     var scanQr: (() -> Unit)? = null
     var share: ((title: String, text: String) -> Unit)? = null
     var openUrl: ((String) -> Unit)? = null
@@ -122,6 +127,7 @@ fun Root() {
             }
             ToastHost(bottomOffset = if (page == null) 84.dp else 20.dp)
         }
+        if (Ui.speedSheet) SpeedSheet { Ui.speedSheet = false }
         if (Ui.addSheet) key(Ui.addMode) { AddSheet(onClose = { Ui.addSheet = false }) }
         BackHandler(enabled = page != null || Nav.tab != "home") { Nav.back() }
     }

@@ -14,7 +14,7 @@ object Settings {
         "mux" to false, "muxConcurrency" to 8, "fingerprint" to "", "allowInsecure" to false,
         "tunStack" to "mixed", "tunMtu" to 9000, "strictRoute" to true,
         "logLevel" to "warning",
-        "autoConnect" to false, "autoStart" to false, "minimizeToTray" to true, "autoReconnect" to true,
+        "autoConnect" to false, "autoStart" to false, "minimizeToTray" to true, "autoReconnect" to true, "autoFailover" to true,
         "pingMode" to "real", "testUrl" to "http://www.gstatic.com/generate_204", "subAutoUpdateHours" to 12, "autoPingOnOpen" to false
     )
 

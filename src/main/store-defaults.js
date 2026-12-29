@@ -11,7 +11,7 @@ const DEFAULT_SETTINGS = {
   mux: false, muxConcurrency: 8, fingerprint: '', allowInsecure: false,
   tunStack: 'mixed', tunMtu: 9000, strictRoute: true,
   logLevel: 'warning',
-  autoConnect: false, autoStart: false, minimizeToTray: true, autoReconnect: true,
+  autoConnect: false, autoStart: false, minimizeToTray: true, autoReconnect: true, autoFailover: true,
   pingMode: 'real', testUrl: 'http://www.gstatic.com/generate_204', subAutoUpdateHours: 12, autoPingOnOpen: false,
 };
 

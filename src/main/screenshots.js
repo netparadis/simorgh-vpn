@@ -120,6 +120,23 @@ async function run({ usage, win, engine, store, dir, pushData, app }) {
     // (the demo config belongs to a subscription, so the edit is stored as a manual copy next to it)
     checks.editFieldsSaved = (await js("window.__ui.state.data.profiles.filter((x) => x.address === '203.0.113.50' && x.port === 2096 && !x.subId).length")) === 1 && !(await js("!!document.querySelector('.dialog.ed')"));
     await js("document.querySelector('.scrim') && document.querySelector('.scrim').dispatchEvent(new MouseEvent('mousedown',{bubbles:true}))");
+    // backup: a round trip adds nothing twice, restores what was removed, and keeps device-specific settings
+    {
+      const hooks = global.__paradis; const store = require('./store'); const b = hooks.backupData();
+      const same = hooks.restoreBackup(JSON.parse(JSON.stringify(b)));
+      const and = hooks.restoreBackup({ app: 'paradis', format: 1, platform: 'android', settings: { mode: 'vpn', blockAds: true }, subs: [{ id: 's9', url: 'https://sub.example.com/x', name: 'From phone' }], profiles: [{ raw: 'trojan://pw@backup.example.com:443?sni=backup.example.com#Backup%20One', favorite: true, sub: '' }, { raw: 'ss://YWVzLTI1Ni1nY206cHc@s.example.com:8388#In%20Sub', sub: 's9' }] });
+      const st = await js('({ mode: window.__ui.state.data.settings.mode, ads: window.__ui.state.data.settings.blockAds, one: window.__ui.state.data.profiles.filter((p) => p.name === "Backup One" && p.favorite).length, inSub: window.__ui.state.data.profiles.filter((p) => p.name === "In Sub" && p.subId).length, subs: window.__ui.state.data.subs.filter((x) => x.name === "From phone" && x.count === 1).length })');
+      checks.backupRoundTrip = same.ok && same.added === 0 && same.subs === 0 && and.ok && and.added === 2 && and.subs === 1 && st.mode !== 'vpn' && st.ads === true && st.one === 1 && st.inSub === 1 && st.subs === 1 && hooks.restoreBackup({ app: 'other' }).ok === false;
+      if (!checks.backupRoundTrip) console.log('backup', JSON.stringify({ same, and, st }));
+      void store;
+    }
+    await js("window.__ui.go('locations')"); await wait(500);
+    checks.bestRow = await js("!!document.querySelector('#bestRow b') && !document.querySelector('#bestRow').hidden");
+    await shot('20-locations-best');
+    await js("window.__ui.go('home'); window.__ui.openSpeed()"); await wait(1200);
+    await shot('21-speed-test');
+    checks.speedDialog = await js("!!document.querySelector('.dialog.speed .sp-num')");
+    await js("document.querySelector('.dialog.speed [data-x=\"close\"]').click()"); await wait(9000);
     // connection-health notices on the home screen
     await js("window.__ui.go('home'); window.__ui.onStatus(Object.assign({}, window.__ui.state.status, { state: 'disconnected', health: 'offline', killSwitch: false }))"); await wait(500);
     await shot('18-net-offline');

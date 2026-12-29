@@ -198,6 +198,8 @@ fun SettingsScreen() {
                 NavRow(R.drawable.ic_l_lock, tr("killswitch"), tr("killswitch_sub")) { Ui.openVpnSettings?.invoke() }
                 Divider()
                 SwitchRow(R.drawable.ic_l_zap, tr("auto_connect"), tr("auto_connect_sub"), "autoConnect")
+                Divider()
+                SwitchRow(R.drawable.ic_l_route, tr("failover"), tr("failover_sub"), "autoFailover")
             }
             Group(tr("group_traffic")) {
                 NavRow(R.drawable.ic_l_route, tr("routing"), tr("routing_sub")) { Nav.open("routing") }
@@ -220,6 +222,14 @@ fun SettingsScreen() {
             }
             Group(tr("group_more")) {
                 NavRow(R.drawable.ic_l_chart_no_axes_column, tr("usage_title"), tr("usage_sub")) { Nav.open("usage") }
+                Divider()
+                NavRow(R.drawable.ic_l_gauge, tr("speed_title"), tr("speed_sub")) { Ui.speedSheet = true }
+                Divider()
+                NavRow(R.drawable.ic_l_download, tr("backup_export"), tr("backup_export_sub")) { Ui.saveFile?.invoke("paradis-backup.json", App.backupJson()) }
+                Divider()
+                NavRow(R.drawable.ic_l_upload, tr("backup_import"), tr("backup_import_sub")) { Ui.pickBackup?.invoke() }
+                Divider()
+                NavRow(R.drawable.ic_l_smartphone, tr("shortcuts"), tr("shortcuts_sub")) { Ui.addWidget?.invoke() }
                 Divider()
                 NavRow(R.drawable.ic_l_scroll_text, tr("logs"), tr("logs_sub")) { Nav.open("logs") }
                 Divider()

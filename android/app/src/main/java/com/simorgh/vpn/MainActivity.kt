@@ -1,6 +1,8 @@
 package com.simorgh.vpn
 
 import android.Manifest
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -44,6 +46,29 @@ class MainActivity : ComponentActivity() {
 
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    private var pendingSave = ""
+    private val saveDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            try {
+                contentResolver.openOutputStream(uri)?.use { it.write(pendingSave.toByteArray(Charsets.UTF_8)) }
+                Toasts.show(Strings.get("backup_saved", App.lang), "ok")
+            } catch (e: Exception) {
+                Toasts.show(e.message ?: "error", "error")
+            }
+        }
+        pendingSave = ""
+    }
+
+    private val openDoc = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val text = try { contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: "" } catch (e: Exception) { "" }
+            val r = if (text.length > 20_000_000) Outcome(false, "BAD_FILE") else App.restoreBackup(text)
+            val lang = App.lang
+            if (r.ok) Toasts.show(Strings.get("backup_restored", lang).replace("{n}", Fmt.int(r.count.toLong(), lang)).replace("{s}", Fmt.digits(r.detail, lang)), "ok")
+            else Toasts.show(Strings.get("backup_bad", lang), "error")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
@@ -64,6 +89,14 @@ class MainActivity : ComponentActivity() {
         }
         Ui.openUrl = { url -> try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { } }
         Ui.openVpnSettings = { try { startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) } catch (_: Exception) { } }
+        Ui.saveFile = { name, text -> pendingSave = text; try { saveDoc.launch(name) } catch (e: Exception) { Logs.add("app", "save: $e") } }
+        Ui.pickBackup = { try { openDoc.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) } catch (e: Exception) { Logs.add("app", "open: $e") } }
+        Ui.addWidget = {
+            // launchers that support it show their own "add widget" dialog; otherwise explain how to add it by hand
+            val manager = AppWidgetManager.getInstance(this)
+            val asked = try { Build.VERSION.SDK_INT >= 26 && manager.isRequestPinAppWidgetSupported && manager.requestPinAppWidget(ComponentName(this, ToggleWidget::class.java), null, null) } catch (e: Exception) { false }
+            if (!asked) Toasts.show(Strings.get("widget_manual", App.lang), "info")
+        }
 
         setContent {
             val dark = App.settings.s("theme") != "light"

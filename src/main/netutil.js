@@ -57,7 +57,7 @@ function tcpPing(host, port, timeout = 4000) {
 }
 
 // HTTP(S) request through a local HTTP proxy (or direct when proxyPort is 0).
-function request(url, { proxyPort = 0, timeout = 8000, headers = {}, maxBytes = 8 * 1024 * 1024, redirects = 4 } = {}) {
+function request(url, { proxyPort = 0, timeout = 8000, headers = {}, maxBytes = 8 * 1024 * 1024, redirects = 4, onData = null } = {}) {
   return new Promise((resolve, reject) => {
     let u;
     try { u = new URL(url); } catch (e) { reject(new Error('invalid url')); return; }
@@ -71,11 +71,12 @@ function request(url, { proxyPort = 0, timeout = 8000, headers = {}, maxBytes = 
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects > 0) {
         res.resume(); finished = true; clearTimeout(timer);
         const next = new URL(res.headers.location, u).toString();
-        request(next, { proxyPort, timeout, headers, maxBytes, redirects: redirects - 1 }).then(resolve, reject);
+        request(next, { proxyPort, timeout, headers, maxBytes, redirects: redirects - 1, onData }).then(resolve, reject);
         return;
       }
       const chunks = []; let size = 0;
-      res.on('data', (c) => { size += c.length; if (size > maxBytes) { res.destroy(); fail(new Error('response too large')); } else chunks.push(c); });
+      // onData: the caller only counts bytes (speed test); nothing is kept in memory
+      res.on('data', (c) => { if (onData) { onData(c.length); return; } size += c.length; if (size > maxBytes) { res.destroy(); fail(new Error('response too large')); } else chunks.push(c); });
       res.on('end', () => { if (!finished) { finished = true; clearTimeout(timer); resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks), ms: Date.now() - t0 }); } });
       res.on('error', fail);
     };

@@ -134,6 +134,104 @@ async function updateSub(sub) {
   return { count: res.profiles.length };
 }
 
+// ---- fastest config, automatic failover, speed test, backup
+let bestBusy = false;
+/** Tests the given configs and returns the one with the lowest real latency (or null). */
+async function fastestOf(list) {
+  const res = new Map();
+  if (pingAbort) pingAbort.aborted = true;
+  const signal = { aborted: false }; pingAbort = signal;
+  push('pingState', { running: true, ids: list.map((p) => p.id) });
+  try {
+    await testProfiles({ coresDir, runDir }, list, Object.assign({}, store.settings, { pingMode: 'real' }), (pid, ms) => {
+      if (signal.aborted) return;
+      res.set(pid, ms); const p = findProfile(pid); if (p) p.ping = ms; push('ping', { id: pid, ms });
+    }, signal);
+  } catch (e) { engine.log('app', 'ping error: ' + e.message); }
+  if (signal.aborted) return null;
+  pingAbort = null; store.save(); push('pingState', { running: false });
+  let best = null;
+  for (const p of list) { const ms = res.get(p.id); if (ms > 0 && (!best || ms < res.get(best.id))) best = p; }
+  return best;
+}
+const failedOver = new Set(); let failingOver = false;
+/** The server stopped answering while the internet itself works: move to the fastest healthy config of the same group. */
+async function maybeFailover(st) {
+  if (store.settings.autoFailover === false || failingOver || bestBusy) return;
+  failingOver = true;
+  try {
+    const cur = findProfile(st.profileId); if (!cur) return;
+    failedOver.add(cur.id);
+    const group = store.data.profiles.filter((p) => (p.subId || '') === (cur.subId || '') && !failedOver.has(p.id)).slice(0, 60);
+    if (!group.length) return;
+    engine.log('app', `failover: "${cur.name}" is not responding, testing ${group.length} other configs`);
+    const best = await fastestOf(group);
+    const now = engine.getStatus();
+    if (!best || now.state !== 'connected' || now.since !== st.since || now.profileId !== cur.id) return;
+    engine.log('app', `failover: switching to "${best.name}"`);
+    push('notice', { kind: 'info', key: 'failoverTo', name: best.name });
+    await doConnect(best.id);
+  } catch (e) { engine.log('app', 'failover error: ' + e.message); } finally { failingOver = false; }
+}
+let speedBusy = false;
+/** Downloads for a few seconds (through the VPN when connected) and reports the average rate after a short warm-up. */
+async function speedTest(ms = 7000) {
+  if (speedBusy) return { ok: false, code: 'BUSY' };
+  speedBusy = true;
+  const st = engine.getStatus(); const port = st.state === 'connected' ? st.port : 0;
+  const urls = ['https://speed.cloudflare.com/__down?bytes=200000000', 'https://speed.cloudflare.com/__down?bytes=200000000', 'http://cachefly.cachefly.net/100mb.test'];
+  let bytes = 0; let warmBytes = -1; const t0 = Date.now(); const warm = 1500;
+  const rate = () => { const el = Date.now() - t0; return warmBytes >= 0 && el > warm + 400 ? (bytes - warmBytes) / ((el - warm) / 1000) : bytes / Math.max(0.3, el / 1000); };
+  const tick = setInterval(() => { if (warmBytes < 0 && Date.now() - t0 >= warm) warmBytes = bytes; push('speed', { running: true, bps: rate(), bytes, progress: Math.min(1, (Date.now() - t0) / ms) }); }, 250);
+  try {
+    await Promise.all(urls.map((u) => nu.request(u, { proxyPort: port, timeout: ms, onData: (n) => { bytes += n; } }).catch(() => null)));
+  } finally { clearInterval(tick); speedBusy = false; }
+  const out = { ok: bytes > 20000, bps: rate(), bytes, vpn: !!port, delay: st.state === 'connected' ? st.delay : 0 };
+  push('speed', Object.assign({ running: false, progress: 1 }, out));
+  return out;
+}
+const BACKUP_LOCAL = ['mode', 'splitMode', 'splitApps', 'killSwitch', 'ksAllowLan', 'autoStart', 'minimizeToTray', 'tunStack', 'tunMtu', 'mixedPort', 'allowLan', 'strictRoute', 'directDns'];
+function backupData() {
+  return { app: 'paradis', format: 1, platform: 'windows', created: new Date().toISOString(), settings: store.settings,
+    subs: store.data.subs.map((s) => ({ id: s.id, url: s.url, name: s.name })),
+    profiles: store.data.profiles.filter((p) => p.raw).map((p) => ({ raw: p.raw, favorite: !!p.favorite, sub: p.subId || '' })) };
+}
+/** Merges a backup into the current data: nothing existing is removed, duplicates are skipped. */
+function restoreBackup(b) {
+  if (!b || b.app !== 'paradis' || !Array.isArray(b.profiles)) return { ok: false, code: 'BAD_FILE' };
+  if (b.settings && typeof b.settings === 'object') {
+    for (const k of Object.keys(store.settings)) {
+      if (!(k in b.settings) || b.settings[k] == null || typeof b.settings[k] !== typeof store.settings[k]) continue;
+      if (b.platform !== 'windows' && BACKUP_LOCAL.includes(k)) continue; // these mean something else on another kind of device
+      store.settings[k] = b.settings[k];
+    }
+  }
+  const map = {}; let subs = 0; let added = 0;
+  for (const s of Array.isArray(b.subs) ? b.subs : []) {
+    if (!s || !parser.isSubscriptionUrl(s.url)) continue;
+    if (store.data.subs.find((x) => x.url === s.url)) { map[s.id] = null; continue; }
+    const sub = { id: parser.newId(), url: s.url, name: String(s.name || 'Subscription').slice(0, 60), autoName: false, createdAt: Date.now(), updatedAt: 0, count: 0, info: null };
+    store.data.subs.push(sub); map[s.id] = sub; subs++;
+  }
+  const fresh = [];
+  for (const x of b.profiles) {
+    if (!x || typeof x.raw !== 'string') continue;
+    const sub = x.sub ? map[x.sub] : undefined;
+    if (x.sub && !sub) continue; // its subscription already exists here (or is unknown): the next update brings its configs
+    const p = parser.parseMany(x.raw).profiles[0]; if (!p) continue;
+    const sid = sub ? sub.id : undefined;
+    if (store.data.profiles.some((q) => q.raw === p.raw && (q.subId || undefined) === sid)) continue;
+    if (sid) { p.subId = sid; sub.count++; }
+    if (x.favorite) p.favorite = true;
+    store.data.profiles.push(p); fresh.push(p); added++;
+  }
+  if (!store.data.selectedId && store.data.profiles.length) store.data.selectedId = store.data.profiles[0].id;
+  store.save(); pushData(); fillCountries(fresh);
+  return { ok: true, added, subs };
+}
+
+global.__paradis = { backupData, restoreBackup, speedTest, fastestOf };
+
 // ---- connection health: is it my internet, or the server? Kept current while the window is open.
 let health = ''; let healthFails = 0; let healthTimer = null; let healthBusy = false;
 function setHealth(h) { if (h !== health) { health = h; engine.setStatus({ health: h }); } }
@@ -159,11 +257,12 @@ async function checkHealth() {
     if (st.state === 'connected') {
       const d = await tunnelDelay(st.port);
       const now = engine.getStatus(); if (now.state !== 'connected' || now.since !== st.since) return;
-      if (d > 0) { healthFails = 0; setHealth(''); if (Math.abs((now.delay || 0) - d) > 15 || now.delay <= 0) engine.setStatus({ delay: d }); return; }
+      if (d > 0) { healthFails = 0; setHealth(''); if (!failingOver) failedOver.clear(); if (Math.abs((now.delay || 0) - d) > 15 || now.delay <= 0) engine.setStatus({ delay: d }); return; }
       if (++healthFails < 2) return;
       const ok = await directOk(engine.directPort || 0);
       const again = engine.getStatus(); if (again.state !== 'connected' || again.since !== st.since) return;
       setHealth(ok ? 'server' : 'offline');
+      if (ok) maybeFailover(st);
     } else if (st.state === 'disconnected') {
       healthFails = 0;
       // with the kill switch holding the network, "no internet" is expected and already explained
@@ -404,7 +503,33 @@ const handlers = {
     if (!findProfile(store.data.selectedId)) store.data.selectedId = store.data.profiles[0] ? store.data.profiles[0].id : null;
     store.save(); pushData(); return { ok: true };
   },
-  'conn:connect': async (id) => doConnect(id),
+  'conn:connect': async (id) => { failedOver.clear(); return doConnect(id); },
+  // test the given configs and connect to the fastest one
+  'conn:best': async (ids) => {
+    if (bestBusy) return { ok: false, code: 'BUSY' };
+    const set = ids && ids.length ? new Set(ids) : null;
+    const list = store.data.profiles.filter((p) => !set || set.has(p.id));
+    if (!list.length) return { ok: false, code: 'NO_PROFILE' };
+    bestBusy = true; push('bestState', { running: true });
+    try {
+      const best = await fastestOf(list);
+      if (!best) return { ok: false, code: 'NONE_WORKING' };
+      failedOver.clear();
+      const r = await doConnect(best.id);
+      return Object.assign({ id: best.id, name: best.name, ms: best.ping }, r);
+    } finally { bestBusy = false; push('bestState', { running: false }); }
+  },
+  'speed:run': async () => speedTest(),
+  'backup:export': async () => {
+    const r = await dialog.showSaveDialog(win, { defaultPath: 'paradis-backup.json', filters: [{ name: 'Paradis backup', extensions: ['json'] }] });
+    if (r.canceled || !r.filePath) return { canceled: true };
+    fs.writeFileSync(r.filePath, JSON.stringify(backupData(), null, 1)); return { ok: true, path: r.filePath, count: store.data.profiles.length };
+  },
+  'backup:import': async () => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Paradis backup', extensions: ['json'] }] });
+    if (r.canceled || !r.filePaths[0]) return { canceled: true };
+    try { return restoreBackup(JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8').replace(/^\uFEFF/, ''))); } catch (e) { return { ok: false, code: 'BAD_FILE' }; }
+  },
   'conn:disconnect': async () => { await engine.disconnect(); return { ok: true }; },
   'conn:releaseKs': async () => engine.releaseKillSwitch(),
   'ping:run': async (ids) => {

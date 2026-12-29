@@ -179,15 +179,21 @@ fun HomeScreen() {
                 if (!compact) {
                     Spacer(Modifier.height(10.dp))
                     val today = remember(App.usageVersion) { App.usage.report("today").total }
-                    Card(onClick = { Nav.open("usage") }, radius = 16.dp) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Ic(R.drawable.ic_l_chart_no_axes_column, pal.primary, 18.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Txt(tr("usage_title"), weight = FontWeight.Medium, size = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                            Txt(tr("today") + " ", size = 12.sp, color = pal.muted, maxLines = 1)
-                            Txt(Fmt.bytes(today, lang).toString(), size = 13.sp, weight = FontWeight.SemiBold, maxLines = 1, ltr = true)
-                            Spacer(Modifier.width(6.dp))
-                            Forward()
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Card(Modifier.weight(1.7f), onClick = { Nav.open("usage") }, radius = 16.dp) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Ic(R.drawable.ic_l_chart_no_axes_column, pal.primary, 18.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Txt(tr("usage_title"), weight = FontWeight.Medium, size = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                                Txt(Fmt.bytes(today, lang).toString(), size = 13.sp, weight = FontWeight.SemiBold, maxLines = 1, ltr = true)
+                            }
+                        }
+                        Card(Modifier.weight(1f), onClick = { Ui.speedSheet = true }, radius = 16.dp) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                                Ic(R.drawable.ic_l_gauge, pal.primary, 18.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Txt(tr("speed_title"), weight = FontWeight.Medium, size = 13.sp, maxLines = 1)
+                            }
                         }
                     }
                 }

@@ -319,7 +319,8 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
           <div class="stat down"><div class="stat-cap">${ic('arrow-down')}${t('download')}</div><div class="stat-val"><span id="dv">0</span><small id="du">KB/s</small></div><svg class="spark" id="spDown" viewBox="0 0 200 34" preserveAspectRatio="none"></svg></div>
           <div class="stat up"><div class="stat-cap">${ic('arrow-up')}${t('upload')}</div><div class="stat-val"><span id="uv">0</span><small id="uu">KB/s</small></div><svg class="spark" id="spUp" viewBox="0 0 200 34" preserveAspectRatio="none"></svg></div>
         </div>
-        <button class="usage-link rp" data-act="usage">${ic('chart-column')}<span>${t('usage')}</span><b id="usageToday"></b></button>
+        <div class="home-links"><button class="usage-link rp" data-act="usage">${ic('chart-column')}<span>${t('usage')}</span><b id="usageToday"></b></button>
+        <button class="usage-link rp" data-act="speed">${ic('gauge')}<span>${t('speedTitle')}</span></button></div>
       </div>`;
     S.map = new window.WorldMap($('#map'), $('#mapLabel'));
     S.map.onPick = (code) => { const list = profiles().filter((p) => p.country === code && p.supported); if (!list.length) return; list.sort((a, b) => ((a.ping > 0 ? a.ping : 9e9) - (b.ping > 0 ? b.ping : 9e9))); selectProfile(list[0].id); };
@@ -420,10 +421,45 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
         <button class="head-btn icon" data-act="loc-menu">${ic('ellipsis-vertical')}</button></div>
       <label class="search">${ic('search')}<input id="q" placeholder="${esc(t('searchPh'))}" value="${esc(S.query)}"></label>
       <div class="chips" id="chips"></div>
+      <button class="best-row rp" data-act="best" id="bestRow"></button>
       <div class="scroll" id="listWrap"></div>
       <button class="fab rp" data-act="add">${ic('plus')}<span>${t('add')}</span></button>`;
     $('#q').addEventListener('input', (e) => { S.query = e.target.value; renderList(); });
-    renderList();
+    renderList(); paintBest();
+  }
+  // "connect to the fastest": tests the configs of the current list and connects to the best one
+  function paintBest() {
+    const el = $('#bestRow'); if (!el) return;
+    const n = filtered().length; el.hidden = n < 2; el.disabled = !!S.bestRunning;
+    el.innerHTML = `${S.bestRunning ? '<i class="spin"></i>' : ic('zap')}<span><b>${t(S.bestRunning ? 'bestRunning' : 'bestTitle')}</b><small>${t('bestSub').replace('{n}', num(n))}</small></span>`;
+  }
+  async function connectBest() {
+    if (S.bestRunning) return;
+    const r = await api.invoke('conn:best', filtered().map((p) => p.id)) || {};
+    if (r.ok) { toast('ok', t('bestDone').replace('{name}', r.name || '').replace('{ms}', num(r.ms || 0))); go('home'); } else if (r.code === 'NONE_WORKING') toast('err', t('bestNone')); else if (r.code && r.code !== 'BUSY') showConnError(r);
+  }
+  // ---- speed test
+  let speedEl = null;
+  function onSpeed(x) {
+    if (!speedEl || !document.body.contains(speedEl)) return;
+    const mb = (x.bps || 0) / 1048576;
+    $('.sp-num', speedEl).textContent = num(mb >= 10 ? mb.toFixed(1) : mb.toFixed(2));
+    $('.sp-mbps', speedEl).textContent = num((x.bps * 8 / 1e6).toFixed(1)) + ' Mbps';
+    $('.sp-bar i', speedEl).style.width = Math.round((x.progress || 0) * 100) + '%';
+    if (!x.running) {
+      $('.sp-state', speedEl).textContent = x.ok ? t(x.vpn ? 'speedDoneVpn' : 'speedDoneDirect') + ' · ' + t('speedUsed').replace('{v}', fb(x.bytes)) : t('speedFail');
+      $('[data-x="again"]', speedEl).hidden = false;
+    }
+  }
+  function openSpeed() {
+    const on = S.status.state === 'connected';
+    speedEl = openOverlay(`<div class="dialog speed"><h3>${t('speedTitle')}</h3><p class="sp-sub">${t(on ? 'speedViaVpn' : 'speedDirect')}</p>
+      <div class="sp-big"><span class="sp-num">${num('0.00')}</span><small>MB/s</small></div><div class="sp-mbps">${num('0.0')} Mbps</div>
+      <div class="sp-bar"><i></i></div><div class="sp-state">${t('speedRunning')}</div>
+      <div class="actions"><button class="btn ghost sm" data-x="close">${t('close')}</button><button class="btn primary sm" data-x="again" hidden>${t('speedAgain')}</button></div></div>`, true);
+    const run = () => { $('[data-x="again"]', speedEl).hidden = true; $('.sp-state', speedEl).textContent = t('speedRunning'); $('.sp-bar i', speedEl).style.width = '0%'; api.invoke('speed:run'); };
+    speedEl.addEventListener('click', (e) => { const b = e.target.closest('[data-x]'); if (!b) return; if (b.dataset.x === 'close') closeOverlay(); else run(); });
+    run();
   }
   function filtered() {
     let list = profiles();
@@ -581,6 +617,9 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
         ${isAnd() ? '' : srow('rocket', 'green', t('sAutoStart'), '', sw('autoStart', s.autoStart))}
         ${srow('play', 'green', t('sAutoConnect'), t('sAutoConnectD'), sw('autoConnect', s.autoConnect))}
         ${isAnd() ? '' : srow('refresh-cw', '', t('sReconnect'), t('sReconnectD'), sw('autoReconnect', s.autoReconnect))}
+        ${srow('shuffle', '', t('sFailover'), t('sFailoverD'), sw('autoFailover', s.autoFailover !== false))}
+        ${srow('download', '', t('sBackupExport'), t('sBackupExportD'), chev(), 'data-act="backup-export"')}
+        ${srow('upload', '', t('sBackupImport'), t('sBackupImportD'), chev(), 'data-act="backup-import"')}
         ${isAnd() ? '' : srow('app-window', '', t('sTray'), t('sTrayD'), sw('minimizeToTray', s.minimizeToTray))}
         ${srow('layers', 'amber', t('sSubAuto'), '', sel('subAutoUpdateHours', [[0, t('off')], [6, t('everyNh', { n: num(6) })], [12, t('everyNh', { n: num(12) })], [24, t('everyNh', { n: num(24) })]], s.subAutoUpdateHours))}</div></div>`;
     } else if (p === 'rules') {
@@ -727,6 +766,10 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     lang: async () => { await setS({ language: st().language === 'fa' ? 'en' : 'fa' }); renderAll(); },
     'set-mode': async (el) => { if (st().mode === el.dataset.v) return; await setS({ mode: el.dataset.v }); updateHome(); },
     'go-locations': () => go('locations'),
+    best: () => connectBest(),
+    speed: () => openSpeed(),
+    'backup-export': async () => { const r = await api.invoke('backup:export') || {}; if (r.ok) toast('ok', t('backupSaved').replace('{n}', num(r.count))); },
+    'backup-import': async () => { const r = await api.invoke('backup:import') || {}; if (r.canceled) return; if (r.ok) { toast('ok', t('backupRestored').replace('{n}', num(r.added)).replace('{s}', num(r.subs))); renderSettingsKeepScroll(); } else toast('err', t('backupBad')); },
     'ks-release': async (el) => { if (el) el.disabled = true; toast('info', t('ksReleasing')); const r = await api.invoke('conn:releaseKs') || {}; if (r.ok) toast('ok', t('ksReleased')); else { toast('err', t('ksReleaseFail')); if (el) el.disabled = false; } },
     'ks-use-tun': async () => { await setS({ mode: 'tun', killSwitch: true }); renderSettingsKeepScroll(); },
     'vpn-settings': () => api.invoke('vpn:settings'), 'add-camera': async () => reportImport(await api.invoke('import:qrCamera')),
@@ -834,6 +877,9 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     else if (type === 'connError') showConnError(payload);
     else if (type === 'boot') hideSplash();
     else if (type === 'usage') onUsageTick(payload);
+    else if (type === 'bestState') { S.bestRunning = !!payload.running; paintBest(); }
+    else if (type === 'speed') onSpeed(payload);
+    else if (type === 'notice') toast(payload.kind || 'info', t(payload.key).replace('{name}', payload.name || ''));
     else if (type === 'stats') {
       S.stats = payload; S.hist.up.push(payload.up); S.hist.down.push(payload.down);
       if (S.hist.up.length > 60) { S.hist.up.shift(); S.hist.down.shift(); }
@@ -854,7 +900,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
 
   window.__back = () => { if (menuEl) { closeMenu(); return true; } if (overlay) { closeOverlay(); return true; } if (S.subpage) { closeSub(); return true; } if (S.view !== 'home') { go(S.view === 'usage' ? (S.prevView || 'home') : 'home'); return true; } return false; };
   // hooks used by the automated screenshot run
-  window.__ui = { go, openAdd, openSub, openEdit, toast, renderUsage, state: S, onStatus, pushStats(up, down) { S.stats = { up, down, totalUp: 0, totalDown: 0 }; S.hist.up.push(up); S.hist.down.push(down); updateStats(); }, renderAll };
+  window.__ui = { go, openAdd, openSub, openEdit, openSpeed, toast, renderUsage, state: S, onStatus, pushStats(up, down) { S.stats = { up, down, totalUp: 0, totalDown: 0 }; S.hist.up.push(up); S.hist.down.push(down); updateStats(); }, renderAll };
 
   api.invoke('state:get').then((d) => {
     S.data = d; S.status = d.status;

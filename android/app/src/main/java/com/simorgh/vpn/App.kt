@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import com.simorgh.vpn.core.CoreSelect
 import com.simorgh.vpn.core.Geo
 import com.simorgh.vpn.core.JArr
@@ -164,6 +165,13 @@ object App {
             syncFromService()
             scope.launch { delay(1500); autoUpdateSubs() }
             startHealth()
+            // keep the Quick Settings tile and home-screen widgets in step with the connection
+            scope.launch {
+                snapshotFlow { listOf(status.state, selectedId ?: "", lang, profiles.size.toString()) }.collect {
+                    QuickTile.refresh(ctx)
+                    ToggleWidget.refresh(ctx)
+                }
+            }
         }
     }
 
@@ -558,6 +566,7 @@ object App {
     }
 
     fun connect(id: String? = null) {
+        failedOver.clear()
         connectJob?.cancel()
         connectJob = scope.launch { doConnect(id) }
     }
@@ -823,6 +832,7 @@ object App {
             if (ms > 0) {
                 healthFails = 0
                 markHealth("")
+                if (!failingOver) failedOver.clear()
                 if (status.delay <= 0 || Math.abs(status.delay - ms) > 15) status = status.copy(delay = ms)
                 return
             }
@@ -832,11 +842,146 @@ object App {
             val direct = withContext(Dispatchers.IO) { Net.internetOk(if (tcp) p!!.s("address") else "", if (tcp) p!!.i("port") else 0) }
             if (status.state != "connected" || status.since != st.since) return
             markHealth(if (direct) "server" else "offline")
+            if (direct) maybeFailover(st)
         } else {
             if (!uiVisible) return
             val ok = withContext(Dispatchers.IO) { Net.internetOk() }
             if (status.state == "disconnected") markHealth(if (ok) "" else "offline")
         }
+    }
+
+    // ---------------------------------------------------------------- fastest config and failover
+    var bestRunning by mutableStateOf(false)
+        private set
+    private val failedOver = HashSet<String>()
+    private var failingOver = false
+
+    /** Tests the given configs with a real request through each and returns the one with the lowest latency. */
+    private suspend fun fastestOf(list: List<JObj>): JObj? {
+        pingJob?.cancel()
+        for (p in list) pings.remove(p.s("id"))
+        pinging = list.map { it.s("id") }.toHashSet()
+        pingRunning = true
+        try {
+            testProfiles(list, real = true)
+        } finally {
+            pinging = emptySet(); pingRunning = false
+            store.save()
+        }
+        return list.filter { (pings[it.s("id")] ?: 0) > 0 }.minByOrNull { pings[it.s("id")] ?: Int.MAX_VALUE }
+    }
+
+    /** Tests the given configs and connects to the fastest. [done] gets ok / code, the config's name (detail) and its latency (count). */
+    fun connectBest(ids: Collection<String>, done: (Outcome) -> Unit) {
+        if (bestRunning) { done(Outcome(false, "BUSY")); return }
+        val set = ids.toHashSet()
+        val list = store.profiles.filter { set.contains(it.s("id")) }
+        if (list.isEmpty()) { done(Outcome(false, "NO_PROFILE")); return }
+        bestRunning = true
+        scope.launch {
+            var out = Outcome(false, "ERROR")
+            try {
+                val best = fastestOf(list)
+                if (best == null) out = Outcome(false, "NONE_WORKING")
+                else {
+                    failedOver.clear()
+                    val ok = doConnect(best.s("id"))
+                    out = Outcome(ok, if (ok) "" else (status.errorCode ?: "ERROR"), Geo.cleanName(best.s("name")), pings[best.s("id")] ?: 0)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Logs.add("app", "best server: $e")
+            } finally {
+                bestRunning = false
+                done(out)
+            }
+        }
+    }
+
+    /** The server stopped answering while the internet itself works: move to the fastest healthy config of the same group. */
+    private fun maybeFailover(st: Status) {
+        if (!settings.b("autoFailover") || failingOver || bestRunning) return
+        val cur = store.find(st.profileId) ?: return
+        failedOver.add(cur.s("id"))
+        val group = store.profiles.filter { it.s("subId") == cur.s("subId") && !failedOver.contains(it.s("id")) }.take(60)
+        if (group.isEmpty()) return
+        failingOver = true
+        scope.launch {
+            try {
+                Logs.add("app", "failover: \"${Geo.cleanName(cur.s("name"))}\" is not responding, testing ${group.size} other configs")
+                val best = fastestOf(group)
+                if (best == null || status.state != "connected" || status.since != st.since) return@launch
+                val name = Geo.cleanName(best.s("name"))
+                Logs.add("app", "failover: switching to \"$name\"")
+                com.simorgh.vpn.ui.Toasts.show(com.simorgh.vpn.ui.Strings.get("failover_to", lang).replace("{name}", name), "info")
+                doConnect(best.s("id"))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Logs.add("app", "failover: $e")
+            } finally {
+                failingOver = false
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- backup
+    private val BACKUP_LOCAL = setOf("mode", "splitMode", "splitApps", "killSwitch", "ksAllowLan", "autoStart", "minimizeToTray", "tunStack", "tunMtu", "mixedPort", "allowLan", "strictRoute", "directDns")
+
+    /** Everything needed to recreate this setup on another device (the same file format as the Windows app). */
+    fun backupJson(): String = Json.str(jobj(
+        "app" to "paradis", "format" to 1, "platform" to "android", "created" to java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).format(java.util.Date()),
+        "settings" to store.settings,
+        "subs" to JArr(store.subs.map { jobj("id" to it.s("id"), "url" to it.s("url"), "name" to it.s("name")) }),
+        "profiles" to JArr(store.profiles.filter { it.s("raw").isNotEmpty() }.map { jobj("raw" to it.s("raw"), "favorite" to it.b("favorite"), "sub" to it.s("subId")) })
+    ), true)
+
+    /** Merges a backup into the current data: nothing existing is removed, duplicates are skipped. count = configs added, detail = subscriptions added. */
+    fun restoreBackup(text: String): Outcome {
+        val b = try { Json.parseObj(text.trim().trimStart('\uFEFF')) } catch (e: Exception) { return Outcome(false, "BAD_FILE") }
+        val list = b.a("profiles")
+        if (b.s("app") != "paradis" || list == null) return Outcome(false, "BAD_FILE")
+        b.o("settings")?.let { bs ->
+            for (k in store.settings.keys.toList()) {
+                val v = bs[k] ?: continue
+                val cur = store.settings[k]
+                val sameKind = (v is Boolean && cur is Boolean) || (v is Number && cur is Number) || (v is String && cur is String) || (v is List<*> && cur is List<*>)
+                if (!sameKind) continue
+                if (b.s("platform") != "android" && k in BACKUP_LOCAL) continue // these mean something else on another kind of device
+                store.settings[k] = v
+            }
+            store.settings["mode"] = "vpn"
+            settings = JObj(store.settings)
+        }
+        val map = HashMap<String, JObj?>()
+        var subsAdded = 0
+        var added = 0
+        for (x in b.a("subs") ?: JArr()) {
+            val s = x as? JObj ?: continue
+            if (!LinkParser.isSubscriptionUrl(s.s("url"))) continue
+            if (store.subs.any { it.s("url") == s.s("url") }) { map[s.s("id")] = null; continue }
+            val sub = jobj("id" to LinkParser.newId(), "url" to s.s("url"), "name" to s.s("name").ifEmpty { "Subscription" }.take(60), "autoName" to false, "createdAt" to System.currentTimeMillis(), "updatedAt" to 0, "count" to 0)
+            store.subs.add(sub); map[s.s("id")] = sub; subsAdded++
+        }
+        val fresh = ArrayList<JObj>()
+        for (x in list) {
+            val item = x as? JObj ?: continue
+            val subKey = item.s("sub")
+            val sub = if (subKey.isNotEmpty()) map[subKey] else null
+            if (subKey.isNotEmpty() && sub == null) continue // its subscription already exists here: the next update brings its configs
+            val p = LinkParser.parseMany(item.s("raw")).profiles.firstOrNull() ?: continue
+            val sid = sub?.s("id") ?: ""
+            if (store.profiles.any { it.s("raw") == p.s("raw") && it.s("subId") == sid }) continue
+            if (sub != null) { p["subId"] = sid; sub["count"] = sub.i("count") + 1 }
+            if (item.b("favorite")) p["favorite"] = true
+            store.profiles.add(p); fresh.add(p); added++
+        }
+        if (store.selectedId == null && store.profiles.isNotEmpty()) store.selectedId = store.profiles[0].s("id")
+        store.save()
+        fillCountries(fresh, false)
+        refresh()
+        return Outcome(true, "", subsAdded.toString(), added)
     }
 
     // ---------------------------------------------------------------- latency tests
@@ -875,10 +1020,10 @@ object App {
         pinging = pinging - id
     }
 
-    private suspend fun testProfiles(list: List<JObj>) = coroutineScope {
+    private suspend fun testProfiles(list: List<JObj>, real: Boolean = false) = coroutineScope {
         val s = effectiveSettings()
         val auto = JObj(s).also { it["core"] = "auto" }
-        val mode = s.s("pingMode", "real")
+        val mode = if (real) "real" else s.s("pingMode", "real")
         val tcp = ArrayList<JObj>()
         val xray = ArrayList<JObj>()
         val singbox = ArrayList<JObj>()

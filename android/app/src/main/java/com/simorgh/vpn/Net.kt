@@ -115,6 +115,51 @@ object Net {
         return ok.get()
     }
 
+    class SpeedResult(val ok: Boolean, val bytesPerSec: Double, val bytes: Long)
+
+    /**
+     * Downloads for [durationMs] over three connections (through a proxy port, or directly when [port] is 0)
+     * and reports the average rate after a short warm-up. [progress] gets (bytes per second, bytes so far, 0..1).
+     */
+    fun speedTest(port: Int, durationMs: Long, progress: (Double, Long, Float) -> Unit): SpeedResult {
+        val urls = listOf("https://speed.cloudflare.com/__down?bytes=200000000", "https://speed.cloudflare.com/__down?bytes=200000000", "http://cachefly.cachefly.net/100mb.test")
+        val bytes = java.util.concurrent.atomic.AtomicLong()
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val threads = urls.map { u ->
+            Thread {
+                var c: HttpURLConnection? = null
+                try {
+                    val proxy = if (port > 0) Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port)) else Proxy.NO_PROXY
+                    c = URL(u).openConnection(proxy) as HttpURLConnection
+                    c.connectTimeout = 6000; c.readTimeout = 6000; c.useCaches = false
+                    c.inputStream.use { ins ->
+                        val buf = ByteArray(65536)
+                        while (!stop.get()) { val n = ins.read(buf); if (n < 0) break; bytes.addAndGet(n.toLong()) }
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    try { c?.disconnect() } catch (_: Throwable) { }
+                }
+            }.apply { isDaemon = true; start() }
+        }
+        val t0 = System.currentTimeMillis()
+        val warm = 1500L
+        var warmBytes = -1L
+        fun rate(): Double {
+            val el = System.currentTimeMillis() - t0
+            return if (warmBytes >= 0 && el > warm + 400) (bytes.get() - warmBytes) / ((el - warm) / 1000.0) else bytes.get() / maxOf(0.3, el / 1000.0)
+        }
+        while (System.currentTimeMillis() - t0 < durationMs && threads.any { it.isAlive }) {
+            try { Thread.sleep(250) } catch (e: InterruptedException) { break }
+            val el = System.currentTimeMillis() - t0
+            if (warmBytes < 0 && el >= warm) warmBytes = bytes.get()
+            progress(rate(), bytes.get(), (el.toFloat() / durationMs).coerceIn(0f, 1f))
+        }
+        val result = SpeedResult(bytes.get() > 20000, rate(), bytes.get())
+        stop.set(true)
+        return result
+    }
+
     fun tcpPing(host: String, port: Int, timeoutMs: Int): Int = try {
         val t0 = System.nanoTime()
         Socket().use { it.connect(InetSocketAddress(host, port), timeoutMs) }

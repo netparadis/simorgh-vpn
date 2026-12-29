@@ -351,6 +351,59 @@ class VpnEndToEndTest {
             }
             waitFor("recovery noticed by itself", 120000) { App.health == "" && shell("sh /data/local/tmp/simorgh-fetch.sh").contains(" 204") }
 
+            // ---- backup: restoring your own backup adds nothing; a file from the Windows app merges in and keeps this device's settings
+            val backup = App.backupJson()
+            val again = runOnMain { App.restoreBackup(backup) }
+            assertEquals("own backup: nothing duplicated", listOf(true, 0, "0"), listOf(again.ok, again.count, again.detail))
+            val fromPc = """{"app":"paradis","format":1,"platform":"windows","settings":{"mode":"proxy","blockAds":true,"splitMode":"exclude"},"subs":[{"id":"w1","url":"https://sub.example.org/pc","name":"From PC"}],"profiles":[{"raw":"trojan://pw@pc.example.org:443?sni=pc.example.org#PC%20One","favorite":true,"sub":""},{"raw":"ss://YWVzLTI1Ni1nY206cHc@s.example.org:8388#PC%20Sub","sub":"w1"}]}"""
+            val merged = runOnMain { App.restoreBackup(fromPc) }
+            assertEquals("backup from Windows merged", listOf(true, 2, "1"), listOf(merged.ok, merged.count, merged.detail))
+            assertTrue("restored config and subscription", App.profiles.any { it.name == "PC One" && it.favorite } && App.subs.any { it.name == "From PC" && it.count == 1 })
+            assertEquals("general settings restored, device-specific ones kept", listOf(true, "off", "vpn"), listOf(App.settings.b("blockAds"), App.settings.s("splitMode"), App.settings.s("mode")))
+            assertTrue("a foreign file is refused", !runOnMain { App.restoreBackup("{\"app\":\"x\"}") }.ok)
+            main { App.setSetting("blockAds", false); App.deleteSub(App.subs.first { it.name == "From PC" }.id); App.delete(App.profiles.filter { it.name == "PC One" }.map { it.id }) }
+
+            // ---- "connect to the fastest": only one of these configs really works
+            var bestOut: Outcome? = null
+            main { App.connectBest(App.profiles.map { it.id }) { bestOut = it } }
+            waitFor("fastest config found and connected", 150000) { bestOut != null }
+            assertEquals("fastest: the working config was chosen", listOf(true, "Emulator Test"), listOf(bestOut!!.ok, bestOut!!.detail))
+            assertTrue("fastest: connected with a measured latency", App.status.connected && bestOut!!.count > 0)
+            main { Nav.go("locations") }; screenshot("26-fastest-row")
+
+            // ---- speed test through the VPN (the sheet runs it by itself)
+            main { Nav.go("home"); Ui.speedSheet = true }
+            Thread.sleep(8500)
+            screenshot("27-speed-test")
+            main { Ui.speedSheet = false }
+            val sp = Net.speedTest(App.status.port, 3000) { _, _, _ -> }
+            assertTrue("speed test through the tunnel downloads data: ${sp.bytes} bytes", sp.ok && sp.bytesPerSec > 0)
+
+            // ---- quick settings tile and home-screen widget
+            val tile = "${ctx.packageName}/${QuickTile::class.java.name}"
+            shell("cmd statusbar add-tile $tile"); Thread.sleep(1500)
+            shell("cmd statusbar click-tile $tile")
+            waitFor("tile tap disconnects", 20000) { App.status.state == "disconnected" && SimorghVpnService.state == "idle" }
+            shell("cmd statusbar click-tile $tile")
+            waitFor("tile tap connects", 60000) { App.status.connected }
+            ctx.sendBroadcast(Intent(ctx, ToggleWidget::class.java).setAction(ToggleWidget.ACTION_TOGGLE))
+            waitFor("widget tap disconnects", 20000) { App.status.state == "disconnected" && SimorghVpnService.state == "idle" }
+            ctx.sendBroadcast(Intent(ctx, ToggleWidget::class.java).setAction(ToggleWidget.ACTION_TOGGLE))
+            waitFor("widget tap connects", 60000) { App.status.connected }
+            main { App.disconnect() }
+            waitFor("disconnected after the shortcuts", 15000) { App.status.state == "disconnected" && SimorghVpnService.state == "idle" }
+
+            // ---- automatic failover: connected to a manual config whose server is gone, the app moves to the working one
+            val deadImp = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.importText("vless://$uuid@127.0.0.1:9?type=ws&path=%2Fws#Dead%20Manual") }
+            assertEquals(1, deadImp.added)
+            main { App.connect(deadImp.firstId) }
+            waitFor("connected to the dead config", 60000) { App.status.connected && App.status.profileId == deadImp.firstId }
+            waitFor("failover to the working config of the same group", 150000) { App.status.connected && App.status.profileId == good.id && App.status.delay > 0 }
+            assertTrue("traffic flows after the failover", fetch().contains(" 204"))
+            main { App.disconnect() }
+            waitFor("disconnected after the failover", 15000) { App.status.state == "disconnected" && SimorghVpnService.state == "idle" }
+            main { App.delete(listOf(deadImp.firstId!!)) }
+
             // a config the core rejects: a clear error with the core's own message, and no half-open VPN
             val bad = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.importText("""{"remarks":"Broken","outbounds":[{"protocol":"vless","settings":{"address":"203.0.113.9","port":443,"id":"not-a-uuid"},"streamSettings":{"network":"nope"}}]}""") }
             assertEquals("broken JSON config is accepted as a custom config", 1, bad.added)
