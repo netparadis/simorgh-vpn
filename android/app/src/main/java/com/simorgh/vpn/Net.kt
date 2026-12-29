@@ -122,23 +122,33 @@ object Net {
      * and reports the average rate after a short warm-up. [progress] gets (bytes per second, bytes so far, 0..1).
      */
     fun speedTest(port: Int, durationMs: Long, progress: (Double, Long, Float) -> Unit): SpeedResult {
-        val urls = listOf("https://speed.cloudflare.com/__down?bytes=200000000", "https://speed.cloudflare.com/__down?bytes=200000000", "http://cachefly.cachefly.net/100mb.test")
+        // several independent hosts: each connection starts with a different one and moves on when one refuses or runs out
+        val sources = listOf("https://speed.cloudflare.com/__down?bytes=50000000", "https://cachefly.cachefly.net/100mb.test", "https://proof.ovh.net/files/100Mb.dat", "http://speedtest.tele2.net/100MB.zip")
         val bytes = java.util.concurrent.atomic.AtomicLong()
         val stop = java.util.concurrent.atomic.AtomicBoolean(false)
-        val threads = urls.map { u ->
+        val threads = (0 until 3).map { k ->
             Thread {
-                var c: HttpURLConnection? = null
-                try {
-                    val proxy = if (port > 0) Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port)) else Proxy.NO_PROXY
-                    c = URL(u).openConnection(proxy) as HttpURLConnection
-                    c.connectTimeout = 6000; c.readTimeout = 6000; c.useCaches = false
-                    c.inputStream.use { ins ->
-                        val buf = ByteArray(65536)
-                        while (!stop.get()) { val n = ins.read(buf); if (n < 0) break; bytes.addAndGet(n.toLong()) }
+                var tries = 0
+                while (!stop.get() && tries < 8) {
+                    val u = sources[(k + tries) % sources.size]
+                    tries++
+                    var c: HttpURLConnection? = null
+                    try {
+                        val proxy = if (port > 0) Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port)) else Proxy.NO_PROXY
+                        c = URL(u).openConnection(proxy) as HttpURLConnection
+                        c.connectTimeout = 6000; c.readTimeout = 6000; c.useCaches = false
+                        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) Paradis")
+                        val code = c.responseCode
+                        if (code !in 200..299) { Logs.add("app", "speed test: HTTP $code from ${URL(u).host}"); continue }
+                        c.inputStream.use { ins ->
+                            val buf = ByteArray(65536)
+                            while (!stop.get()) { val n = ins.read(buf); if (n < 0) break; bytes.addAndGet(n.toLong()) }
+                        }
+                    } catch (e: Throwable) {
+                        if (!stop.get()) Logs.add("app", "speed test: ${URL(u).host}: ${e.javaClass.simpleName}")
+                    } finally {
+                        try { c?.disconnect() } catch (_: Throwable) { }
                     }
-                } catch (_: Throwable) {
-                } finally {
-                    try { c?.disconnect() } catch (_: Throwable) { }
                 }
             }.apply { isDaemon = true; start() }
         }

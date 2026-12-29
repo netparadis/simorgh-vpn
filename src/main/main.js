@@ -179,12 +179,19 @@ async function speedTest(ms = 7000) {
   if (speedBusy) return { ok: false, code: 'BUSY' };
   speedBusy = true;
   const st = engine.getStatus(); const port = st.state === 'connected' ? st.port : 0;
-  const urls = ['https://speed.cloudflare.com/__down?bytes=200000000', 'https://speed.cloudflare.com/__down?bytes=200000000', 'http://cachefly.cachefly.net/100mb.test'];
+  // several independent hosts: each connection starts with a different one and moves on when one refuses or runs out
+  const sources = ['https://speed.cloudflare.com/__down?bytes=50000000', 'https://cachefly.cachefly.net/100mb.test', 'https://proof.ovh.net/files/100Mb.dat', 'http://speedtest.tele2.net/100MB.zip'];
   let bytes = 0; let warmBytes = -1; const t0 = Date.now(); const warm = 1500;
   const rate = () => { const el = Date.now() - t0; return warmBytes >= 0 && el > warm + 400 ? (bytes - warmBytes) / ((el - warm) / 1000) : bytes / Math.max(0.3, el / 1000); };
   const tick = setInterval(() => { if (warmBytes < 0 && Date.now() - t0 >= warm) warmBytes = bytes; push('speed', { running: true, bps: rate(), bytes, progress: Math.min(1, (Date.now() - t0) / ms) }); }, 250);
   try {
-    await Promise.all(urls.map((u) => nu.request(u, { proxyPort: port, timeout: ms, onData: (n) => { bytes += n; } }).catch(() => null)));
+    const worker = async (k) => {
+      for (let i = 0; i < 8 && Date.now() - t0 < ms - 300; i++) {
+        const u = sources[(k + i) % sources.length];
+        try { const r = await nu.request(u, { proxyPort: port, timeout: ms - (Date.now() - t0), onData: (n) => { bytes += n; } }); if (r.status >= 300) engine.log('app', `speed test: HTTP ${r.status} from ${new URL(u).host}`); } catch (e) { if (Date.now() - t0 < ms - 300) engine.log('app', `speed test: ${new URL(u).host}: ${e.message}`); }
+      }
+    };
+    await Promise.all([0, 1, 2].map(worker));
   } finally { clearInterval(tick); speedBusy = false; }
   const out = { ok: bytes > 20000, bps: rate(), bytes, vpn: !!port, delay: st.state === 'connected' ? st.delay : 0 };
   push('speed', Object.assign({ running: false, progress: 1 }, out));

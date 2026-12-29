@@ -379,7 +379,7 @@ class VpnEndToEndTest {
             screenshot("27-speed-test")
             main { Ui.speedSheet = false }
             val sp = Net.speedTest(App.status.port, 3000) { _, _, _ -> }
-            assertTrue("speed test through the tunnel downloads data: ${sp.bytes} bytes", sp.ok && sp.bytesPerSec > 0)
+            assertTrue("speed test through the tunnel downloads data: ${sp.bytes} bytes\n" + Logs.tail("app", 8), sp.ok && sp.bytesPerSec > 0)
 
             // ---- quick settings tile and home-screen widget
             val tile = "${ctx.packageName}/${QuickTile::class.java.name}"
