@@ -92,19 +92,19 @@ object LinkBuilder {
         "socks" -> "socks://" + (if (p.s("username").isNotEmpty()) enc(p.s("username")) + ":" + enc(p.s("password")) + "@" else "") + hostPort(p) + frag(p)
         "wireguard" -> {
             val w = p.o("wg") ?: JObj()
-            "wireguard://${enc(w.s("privateKey"))}@${hostPort(p)}" + query(listOf("publickey" to w.s("publicKey"), "presharedkey" to w.s("presharedKey"), "address" to list(w, "addresses"), "mtu" to num(w.i("mtu")), "reserved" to (if ((w.a("reserved")?.size ?: 0) == 3) list(w, "reserved") else ""))) + frag(p)
+            "wireguard://${enc(w.s("privateKey"))}@${hostPort(p)}" + query(listOf("publickey" to w.s("publicKey"), "presharedkey" to w.s("presharedKey"), "address" to list(w, "addresses"), "mtu" to num(w.i("mtu")), "noise" to flag(w.b("noise")), "reserved" to (if ((w.a("reserved")?.size ?: 0) == 3) list(w, "reserved") else ""))) + frag(p)
         }
         else -> throw IllegalArgumentException("this kind of config cannot be edited field by field")
     }
 
     // ---- the editor's flat form: "tls.sni" -> text
     private val INT = setOf("port", "alterId", "hy2.upMbps", "hy2.downMbps", "wg.mtu")
-    private val BOOL = setOf("transport.multiMode", "tls.allowInsecure", "tls.disableSni")
+    private val BOOL = setOf("wg.noise", "transport.multiMode", "tls.allowInsecure", "tls.disableSni")
     private val LIST = setOf("tls.alpn", "wg.addresses", "wg.reserved")
     val KEYS = listOf(
         "name", "address", "port", "uuid", "encryption", "flow", "password", "alterId", "security", "method", "username",
         "hy2.obfs", "hy2.obfsPassword", "hy2.ports", "hy2.upMbps", "hy2.downMbps", "tuic.congestion", "tuic.udpRelayMode",
-        "wg.privateKey", "wg.publicKey", "wg.presharedKey", "wg.addresses", "wg.mtu", "wg.reserved",
+        "wg.privateKey", "wg.publicKey", "wg.presharedKey", "wg.addresses", "wg.mtu", "wg.reserved", "wg.noise",
         "transport.type", "transport.host", "transport.path", "transport.mode", "transport.extra", "transport.serviceName", "transport.authority", "transport.multiMode", "transport.headerType", "transport.seed",
         "tls.type", "tls.sni", "tls.alpn", "tls.fingerprint", "tls.allowInsecure", "tls.publicKey", "tls.shortId", "tls.spiderX", "tls.disableSni", "tls.pinSHA256"
     )

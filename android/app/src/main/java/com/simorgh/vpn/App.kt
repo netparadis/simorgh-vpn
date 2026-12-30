@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import com.simorgh.vpn.core.ConnLog
 import com.simorgh.vpn.core.CoreSelect
 import com.simorgh.vpn.core.Geo
 import com.simorgh.vpn.core.JArr
@@ -24,6 +25,7 @@ import com.simorgh.vpn.core.LinkParser
 import com.simorgh.vpn.core.Settings
 import com.simorgh.vpn.core.SingboxConfig
 import com.simorgh.vpn.core.UsageStore
+import com.simorgh.vpn.core.Warp
 import com.simorgh.vpn.core.XrayConfig
 import com.simorgh.vpn.core.a
 import com.simorgh.vpn.core.b
@@ -57,7 +59,9 @@ import java.net.URI
 class ProfileView(
     val id: String, val name: String, val rawName: String, val protocol: String, val address: String, val port: Int,
     val desc: String, val subId: String?, val favorite: Boolean, val country: String?, val core: String?,
-    val supported: Boolean, val insecure: Boolean
+    val supported: Boolean, val insecure: Boolean,
+    /** id and name of the first server of its chain; the name is null when that server was deleted */
+    val via: String? = null, val viaName: String? = null
 )
 
 class SubView(
@@ -176,14 +180,18 @@ object App {
     }
 
     // ---------------------------------------------------------------- data
+    private fun frontOf(p: JObj): JObj? = p.s("via").let { if (it.isEmpty()) null else store.find(it) }
+
     private fun view(p: JObj): ProfileView {
+        val front = frontOf(p)
         var core: String? = null
         var supported = true
-        try { core = CoreSelect.resolve(p, store.settings).core } catch (e: Exception) { supported = false }
+        try { core = CoreSelect.resolve(p, store.settings, front).core } catch (e: Exception) { supported = false }
         return ProfileView(
             id = p.s("id"), name = Geo.cleanName(p.s("name")), rawName = p.s("name"), protocol = p.s("protocol"), address = p.s("address"), port = p.i("port"),
             desc = LinkParser.describe(p), subId = p.s("subId").ifEmpty { null }, favorite = p.b("favorite"), country = p.s("country").ifEmpty { null }, core = core,
-            supported = supported, insecure = p.s("protocol") != "custom" && XrayConfig.needsRelay(p)
+            supported = supported, insecure = p.s("protocol") != "custom" && XrayConfig.needsRelay(p),
+            via = p.s("via").ifEmpty { null }, viaName = front?.let { Geo.cleanName(it.s("name")) }
         )
     }
 
@@ -341,6 +349,7 @@ object App {
             np["id"] = p.s("id")
             if (p.s("subId").isNotEmpty()) np["subId"] = p.s("subId")
             np["favorite"] = p.b("favorite")
+            if (p.s("via").isNotEmpty()) np["via"] = p.s("via")
             pings.remove(id)
         }
         val nm = name.trim()
@@ -376,6 +385,7 @@ object App {
         val np = try { LinkBuilder.apply(p, flat) } catch (e: Exception) { return Outcome(false, "BAD_CONFIG", e.message ?: "") }
         val before = try { LinkBuilder.apply(p, LinkBuilder.toFlat(p)).s("raw") } catch (e: Exception) { "" }
         if (np.s("raw") == before) return Outcome(true, "SAME")
+        if (p.s("via").isNotEmpty()) np["via"] = p.s("via")
         val idx = store.profiles.indexOf(p)
         if (p.s("subId").isNotEmpty()) {
             np["id"] = LinkParser.newId()
@@ -395,6 +405,126 @@ object App {
         if (status.state == "connected" && status.profileId == id) connect(id)
         return Outcome(true)
     }
+
+    /** Chain: reach this server through another one first ("" removes the chain). */
+    fun setVia(id: String, via: String): Outcome {
+        val p = store.find(id) ?: return Outcome(false)
+        if (via.isNotEmpty()) {
+            val f = store.find(via)
+            if (f == null || f === p) return Outcome(false)
+            try { CoreSelect.resolve(p, store.settings, f) } catch (e: Exception) { return Outcome(false, "CHAIN_UNSUPPORTED") }
+            p["via"] = via
+        } else p.remove("via")
+        p.remove("ping"); pings.remove(id)
+        store.save(); refresh()
+        if (status.state == "connected" && status.profileId == id) connect(id)
+        return Outcome(true)
+    }
+
+    // ---------------------------------------------------------------- WARP
+    /** "" | "register" | "scan:3/14": what the running WARP setup is doing. */
+    var warpStage by mutableStateOf("")
+        private set
+
+    /**
+     * Free Cloudflare WARP config: registers once, then looks for an endpoint that answers on this network by
+     * loading a page through it. ok = a config exists; count = its latency, or -1 when no endpoint answered.
+     */
+    suspend fun addWarp(): Outcome {
+        if (warpStage.isNotEmpty()) return Outcome(false, "BUSY")
+        warpStage = "register"
+        try {
+            var acc = store.warp
+            if (acc == null || acc.s("privateKey").isEmpty()) {
+                val port = if (status.state == "connected") status.port else 0
+                acc = try { withContext(Dispatchers.IO) { registerWarp(port) } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) {
+                    Logs.add("app", "WARP registration failed: ${e.message ?: e}")
+                    return Outcome(false, "WARP_REGISTER", e.message ?: "")
+                }
+                store.warp = acc
+                store.save()
+            }
+            val best = findWarpEndpoint(acc!!)
+            Logs.add("app", if (best != null) "WARP: ${best.first.first}:${best.first.second} answers in ${best.second} ms" else "WARP: no endpoint answered on this network")
+            val old = store.profiles.firstOrNull { it.o("wg")?.s("privateKey") == acc.s("privateKey") }
+            val np = if (best != null || old == null) Warp.profileFor(acc, best?.first?.first ?: "162.159.192.1", best?.first?.second ?: 2408) else old
+            if (old != null && np !== old) {
+                np["id"] = old.s("id")
+                for (k in listOf("via", "favorite", "country", "countrySrc")) if (old[k] != null) np[k] = old[k]
+                store.profiles[store.profiles.indexOf(old)] = np
+            } else if (old == null) store.profiles.add(np)
+            if (store.selectedId == null) store.selectedId = np.s("id")
+            onPing(np.s("id"), best?.second ?: -1)
+            store.save(); refresh()
+            return Outcome(true, "", np.s("id"), best?.second ?: -1)
+        } finally {
+            warpStage = ""
+        }
+    }
+
+    private fun registerWarp(proxyPort: Int): JObj {
+        val keys = Warp.newKeys()
+        val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).also { it.timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date())
+        var last: Throwable = IllegalStateException("no answer")
+        for (port in if (proxyPort > 0) listOf(proxyPort, 0) else listOf(0)) {
+            try {
+                val r = Net.http(Warp.API, port, 12000, Warp.HEADERS, Warp.registerBody(keys.publicKey, now))
+                if (r.status != 200) throw IllegalStateException("HTTP ${r.status}")
+                return Warp.accountFrom(Json.parseObj(r.body), keys.privateKey)
+            } catch (e: Throwable) {
+                last = e
+            }
+        }
+        throw last
+    }
+
+    /** Tries endpoints one after another (they share one key) and keeps the fastest of the first few that work. */
+    private suspend fun findWarpEndpoint(acc: JObj): Pair<Pair<String, Int>, Int>? {
+        val list = Warp.candidates(14)
+        val items = list.map { XrayConfig.BatchItem(Warp.profileFor(acc, it.first, it.second), Net.freePort(), 0) }
+        val tag = "test-warp"
+        var best: Pair<Pair<String, Int>, Int>? = null
+        try {
+            val cfg = Json.str(XrayConfig.buildBatch(items, effectiveSettings()))
+            val up = withContext(Dispatchers.IO) { Cores.waitForPort(Cores.start(ctx, tag, "xray", cfg), items.last().port, 12000) }
+            if (!up) return null
+            var good = 0
+            for ((i, item) in items.withIndex()) {
+                if (good >= 3) break
+                warpStage = "scan:${i + 1}/${items.size}"
+                var ms = withContext(Dispatchers.IO) { Net.measure(item.port, Warp.TEST, 3000) }
+                if (ms <= 0) continue
+                val again = withContext(Dispatchers.IO) { Net.measure(item.port, Warp.TEST, 3000) }
+                if (again > 0) ms = minOf(ms, again)
+                good++
+                if (best == null || ms < best.second) best = Pair(list[i], ms)
+            }
+        } finally {
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { Cores.stop(tag) }
+        }
+        return best
+    }
+
+    // ---------------------------------------------------------------- connection list
+    private val connLog = ConnLog()
+    private var apiPort = 0
+    private var apiSecret = ""
+
+    /** Reads Xray's log lines for the connection list. The extra detail that naming sites needs is not kept in the log. */
+    fun xrayLine(names: Boolean, quiet: Boolean): (String) -> Boolean = { line ->
+        connLog.xray(line, names)
+        !(names && quiet && line.contains("[Info]"))
+    }
+
+    /** Recent and open connections, newest first. The core is asked only when this is called. */
+    suspend fun connections(): List<ConnLog.Row> = withContext(Dispatchers.IO) {
+        if (status.connected && status.core == "singbox" && apiPort != 0) try {
+            connLog.live(Json.parseObj(Net.http("http://127.0.0.1:$apiPort/connections", 0, 1500, mapOf("Authorization" to "Bearer $apiSecret")).body))
+        } catch (_: Throwable) {
+        }
+        connLog.list()
+    }
+    fun clearConnections() = connLog.reset()
 
     fun links(ids: Collection<String>): String {
         val set = ids.toHashSet()
@@ -435,9 +565,14 @@ object App {
         var last: Throwable? = null
         for (port in (if (proxyPort > 0) listOf(proxyPort, 0) else listOf(0))) {
             try {
-                val r = Net.http(url, port, 20000, headers)
+                var r = Net.http(url, port, 20000, headers)
                 if (r.status != 200) { last = IllegalStateException("HTTP ${r.status}"); continue }
-                val parsed = LinkParser.parseMany(r.body)
+                var parsed = LinkParser.parseMany(r.body)
+                if (parsed.profiles.isEmpty()) {
+                    // some panels only answer Clash clients
+                    val c = try { Net.http(url, port, 20000, headers + ("User-Agent" to "clash.meta")) } catch (e: Exception) { null }
+                    if (c != null && c.status == 200) { val m = LinkParser.parseMany(c.body); if (m.profiles.isNotEmpty()) { r = c; parsed = m } }
+                }
                 return Fetched(parsed.profiles, parseUserInfo(r.headers["subscription-userinfo"]), decodeTitle(r.headers["profile-title"]), (r.headers["profile-web-page-url"] ?: "").take(300))
             } catch (e: Throwable) {
                 last = e
@@ -460,7 +595,7 @@ object App {
             if (o != null) {
                 p["id"] = o.s("id")
                 if (o.b("favorite")) p["favorite"] = true
-                for (k in listOf("ping", "country", "countrySrc")) if (o[k] != null) p[k] = o[k]
+                for (k in listOf("ping", "country", "countrySrc", "via")) if (o[k] != null) p[k] = o[k]
             }
             p["subId"] = sid
         }
@@ -552,10 +687,15 @@ object App {
         return s
     }
 
-    private fun buildConfig(p: JObj, s: JObj, core: String, mixed: Int, relay: Int): JObj {
-        if (core == "xray") return XrayConfig.build(p, s, XrayConfig.Options(mixedPort = mixed, relayPort = relay, listen = "127.0.0.1", dnsHijack = true))
+    private fun buildConfig(p: JObj, s: JObj, core: String, mixed: Int, relay: Int, front: JObj?, relay2: Int): JObj {
+        if (core == "xray") {
+            // naming the sites in the connection list needs Xray's more detailed log
+            val xs = if (s.b("connNames") && s.s("logLevel") != "debug") JObj(s).also { it["logLevel"] = "info" } else s
+            return XrayConfig.build(p, xs, XrayConfig.Options(mixedPort = mixed, relayPort = relay, listen = "127.0.0.1", dnsHijack = true, front = front, relayPort2 = relay2))
+        }
         val dir = File(Cores.geoDir(ctx), "rule-sets")
-        return SingboxConfig.build(p, s, SingboxConfig.Options(mixedPort = mixed, ruleSetDir = dir.absolutePath, haveSet = { File(dir, "$it.srs").exists() }, serverDomains = listOf(p.s("address")), listen = "127.0.0.1", noAutoDetect = true))
+        return SingboxConfig.build(p, s, SingboxConfig.Options(mixedPort = mixed, ruleSetDir = dir.absolutePath, haveSet = { File(dir, "$it.srs").exists() }, serverDomains = listOf((front ?: p).s("address")), listen = "127.0.0.1", noAutoDetect = true,
+            front = front, apiPort = apiPort, apiSecret = apiSecret))
     }
 
     fun toggle() {
@@ -598,7 +738,9 @@ object App {
         startWaiter = null
         stopStats()
         val s = effectiveSettings()
-        val pick = try { CoreSelect.resolve(p, s) } catch (e: Exception) { return fail("UNSUPPORTED") }
+        val front = frontOf(p)
+        if (front == null && p.s("via").isNotEmpty()) return fail("CHAIN_MISSING")
+        val pick = try { CoreSelect.resolve(p, s, front) } catch (e: Exception) { return fail(if (front != null) "CHAIN_UNSUPPORTED" else "UNSUPPORTED") }
         status = Status(state = "connecting", profileId = pid, core = pick.core, fallback = pick.fallback, stage = "core")
         try {
             if (SimorghVpnService.state != "idle") { SimorghVpnService.stop(ctx); waitServiceIdle(5000) }
@@ -612,12 +754,17 @@ object App {
             }
             val mixed = Net.freePort()
             val relay = Net.freePort()
-            val cfg = withContext(Dispatchers.Default) { Json.str(buildConfig(p, s, pick.core, mixed, relay)) }
+            val relay2 = Net.freePort()
+            apiPort = Net.freePort()
+            apiSecret = LinkParser.newId()
+            connLog.reset()
+            val cfg = withContext(Dispatchers.Default) { Json.str(buildConfig(p, s, pick.core, mixed, relay, front, relay2)) }
             if (my != opId) return false
             val apps = JSONArray()
             for (a in s.a("splitApps") ?: JArr()) { val pkg = (a as? Map<*, *>)?.get("pkg")?.toString() ?: (a as? String); if (!pkg.isNullOrEmpty()) apps.put(pkg) }
             val start = JSONObject().put("core", pick.core).put("config", cfg).put("socksPort", mixed).put("profileId", pid)
                 .put("profileName", Geo.cleanName(p.s("name"))).put("mtu", 8500).put("ipv6", s.b("ipv6"))
+                .put("connNames", s.b("connNames")).put("quiet", s.s("logLevel").let { it != "info" && it != "debug" })
                 .put("splitMode", if (apps.length() > 0) s.s("splitMode", "off") else "off").put("splitApps", apps)
             val waiter = CompletableDeferred<VpnEvent>()
             startWaiter = waiter
@@ -837,7 +984,7 @@ object App {
                 return
             }
             if (++healthFails < 2) return
-            val p = store.find(st.profileId)
+            val p = store.find(st.profileId)?.let { frontOf(it) ?: it }
             val tcp = p != null && p.s("protocol") !in UDP_ONLY && p.s("protocol") != "custom"
             val direct = withContext(Dispatchers.IO) { Net.internetOk(if (tcp) p!!.s("address") else "", if (tcp) p!!.i("port") else 0) }
             if (status.state != "connected" || status.since != st.since) return
@@ -934,7 +1081,7 @@ object App {
         "app" to "paradis", "format" to 1, "platform" to "android", "created" to java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).format(java.util.Date()),
         "settings" to store.settings,
         "subs" to JArr(store.subs.map { jobj("id" to it.s("id"), "url" to it.s("url"), "name" to it.s("name")) }),
-        "profiles" to JArr(store.profiles.filter { it.s("raw").isNotEmpty() }.map { jobj("raw" to it.s("raw"), "favorite" to it.b("favorite"), "sub" to it.s("subId")) })
+        "profiles" to JArr(store.profiles.filter { it.s("raw").isNotEmpty() }.map { jobj("raw" to it.s("raw"), "favorite" to it.b("favorite"), "sub" to it.s("subId")).also { o -> frontOf(it)?.let { f -> o["via"] = f.s("raw") } } })
     ), true)
 
     /** Merges a backup into the current data: nothing existing is removed, duplicates are skipped. count = configs added, detail = subscriptions added. */
@@ -965,6 +1112,7 @@ object App {
             store.subs.add(sub); map[s.s("id")] = sub; subsAdded++
         }
         val fresh = ArrayList<JObj>()
+        val chains = ArrayList<Pair<JObj, String>>()
         for (x in list) {
             val item = x as? JObj ?: continue
             val subKey = item.s("sub")
@@ -975,8 +1123,10 @@ object App {
             if (store.profiles.any { it.s("raw") == p.s("raw") && it.s("subId") == sid }) continue
             if (sub != null) { p["subId"] = sid; sub["count"] = sub.i("count") + 1 }
             if (item.b("favorite")) p["favorite"] = true
+            if (item.s("via").isNotEmpty()) chains.add(Pair(p, item.s("via")))
             store.profiles.add(p); fresh.add(p); added++
         }
+        for ((p, raw) in chains) store.profiles.firstOrNull { it !== p && it.s("raw") == raw }?.let { p["via"] = it.s("id") }
         if (store.selectedId == null && store.profiles.isNotEmpty()) store.selectedId = store.profiles[0].s("id")
         store.save()
         fillCountries(fresh, false)
@@ -1028,8 +1178,10 @@ object App {
         val xray = ArrayList<JObj>()
         val singbox = ArrayList<JObj>()
         for (p in list) {
-            val core = try { CoreSelect.resolve(p, auto).core } catch (e: Exception) { onPing(p.s("id"), -2); continue }
-            if (mode == "tcp" && p.s("protocol") !in UDP_ONLY && p.s("protocol") != "custom") tcp.add(p)
+            val front = frontOf(p)
+            if (front == null && p.s("via").isNotEmpty()) { onPing(p.s("id"), -1); continue }
+            val core = try { CoreSelect.resolve(p, auto, front).core } catch (e: Exception) { onPing(p.s("id"), -2); continue }
+            if (mode == "tcp" && front == null && p.s("protocol") !in UDP_ONLY && p.s("protocol") != "custom") tcp.add(p)
             else if (core == "xray") xray.add(p) else singbox.add(p)
         }
         val jobs = ArrayList<Job>()
@@ -1050,7 +1202,7 @@ object App {
 
     /** Runs one temporary core with an inbound per config and measures a real HTTP request through each. */
     private suspend fun realChunk(kind: String, chunk: List<JObj>, s: JObj, depth: Int) {
-        val items = chunk.map { XrayConfig.BatchItem(it, Net.freePort(), Net.freePort()) }
+        val items = chunk.map { XrayConfig.BatchItem(it, Net.freePort(), Net.freePort(), frontOf(it), Net.freePort()) }
         val tag = "test-$kind-${items[0].port}"
         val cfg = withContext(Dispatchers.Default) { Json.str(if (kind == "xray") XrayConfig.buildBatch(items, s) else SingboxConfig.buildBatch(items, s, s.s("directDns", "8.8.8.8"))) }
         try {

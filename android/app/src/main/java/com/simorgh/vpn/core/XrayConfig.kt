@@ -6,8 +6,8 @@ object XrayConfig {
     private val TRANSPORTS = listOf("tcp", "ws", "grpc", "httpupgrade", "xhttp", "kcp", "udp")
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-    class Options(val mixedPort: Int, val relayPort: Int = 0, val listen: String = "127.0.0.1", val dnsHijack: Boolean = false)
-    class BatchItem(val profile: JObj, val port: Int, val relayPort: Int)
+    class Options(val mixedPort: Int, val relayPort: Int = 0, val listen: String = "127.0.0.1", val dnsHijack: Boolean = false, val front: JObj? = null, val relayPort2: Int = 0)
+    class BatchItem(val profile: JObj, val port: Int, val relayPort: Int, val front: JObj? = null, val relayPort2: Int = 0)
 
     private fun ttype(p: JObj): String = p.o("transport")?.s("type")?.ifEmpty { "tcp" } ?: "tcp"
 
@@ -97,10 +97,11 @@ object XrayConfig {
                 val wg = p.o("wg") ?: JObj()
                 val reserved = wg.a("reserved")
                 o["settings"] = clean(jobj(
-                    "secretKey" to wg.s("privateKey"), "address" to wg.a("addresses"), "mtu" to (wg.i("mtu").takeIf { it != 0 } ?: 1420),
+                    "secretKey" to wg.s("privateKey"), "address" to wg.a("addresses"), "mtu" to (wg.i("mtu").takeIf { it != 0 } ?: 1420), "noKernelTun" to true,
                     "reserved" to (if (reserved != null && reserved.size == 3) reserved else null),
                     "peers" to jarr(clean(jobj("publicKey" to wg.s("publicKey"), "preSharedKey" to wg.s("presharedKey"), "endpoint" to ((if (address.contains(':')) "[$address]" else address) + ":" + port))))
                 ))
+                if (wg.b("noise")) o["streamSettings"] = jobj("finalmask" to jobj("udp" to jarr(jobj("type" to "noise", "settings" to jobj("reset" to "60-120", "noise" to jarr(jobj("rand" to "40-90", "delay" to "5-15"), jobj("rand" to "20-60", "delay" to "5-15")))))))
                 return o
             }
             else -> throw IllegalArgumentException("Xray does not support protocol: $proto")
@@ -184,12 +185,27 @@ object XrayConfig {
     /** Test hook: also relay configs that point at a private address. */
     @Volatile var forceRelay = false
 
-    private fun applyRelay(cfg: JObj, ob: JObj, p: JObj, relayPort: Int) {
+    /** The outbound(s) of a server; with [front], it is dialled through that other server (a two-hop chain). */
+    private fun serverOutbounds(p: JObj, s: JObj, tag: String, front: JObj?, frontTag: String): List<JObj> {
+        if (front == null) return listOf(buildOutbound(p, s, tag))
+        val main = buildOutbound(CoreSelect.inner(p), JObj(s).also { it["fragment"] = false }, tag)
+        val ss = main.o("streamSettings") ?: JObj().also { main["streamSettings"] = it }
+        ss["sockopt"] = jobj("dialerProxy" to frontTag)
+        return listOf(main, buildOutbound(front, s, frontTag))
+    }
+
+    /** Relays for whichever of the two needs one. The relay of the second server leaves through the first. */
+    private fun relays(cfg: JObj, obs: List<JObj>, p: JObj, front: JObj?, relayPort: Int, relayPort2: Int) {
+        if (needsRelay(p) && relayPort != 0) { applyRelay(cfg, obs[0], p, relayPort, if (front != null) obs[1].s("tag") else null); if (front != null) obs[0].o("streamSettings")?.remove("sockopt") }
+        if (front != null && needsRelay(front) && relayPort2 != 0) applyRelay(cfg, obs[1], front, relayPort2, null)
+    }
+
+    private fun applyRelay(cfg: JObj, ob: JObj, p: JObj, relayPort: Int, via: String?) {
         val t = ttype(p)
         val tag = "relay$relayPort"
         cfg.a("inbounds")!!.add(jobj("tag" to "$tag-in", "listen" to "127.0.0.1", "port" to relayPort, "protocol" to "dokodemo-door", "settings" to jobj("address" to p.s("address"), "port" to p.i("port"), "network" to (if (t == "kcp") "udp" else "tcp"))))
-        cfg.a("outbounds")!!.add(jobj("tag" to "$tag-out", "protocol" to "freedom"))
-        cfg.o("routing")!!.a("rules")!!.add(0, jobj("type" to "field", "inboundTag" to jarr("$tag-in"), "outboundTag" to "$tag-out"))
+        if (via == null) cfg.a("outbounds")!!.add(jobj("tag" to "$tag-out", "protocol" to "freedom"))
+        cfg.o("routing")!!.a("rules")!!.add(0, jobj("type" to "field", "inboundTag" to jarr("$tag-in"), "outboundTag" to (via ?: "$tag-out")))
         val st = ob.o("settings")!!
         st["address"] = "127.0.0.1"; st["port"] = relayPort
         val ss = ob.o("streamSettings") ?: return
@@ -266,12 +282,12 @@ object XrayConfig {
         )
         val custom = profile.s("protocol") == "custom"
         if (custom) cfg["outbounds"] = customOutbounds(profile)
-        else cfg["outbounds"] = jarr(
-            buildOutbound(profile, s, "proxy"),
+        val servers = if (custom) emptyList() else serverOutbounds(profile, s, "proxy", o.front, "front")
+        if (!custom) cfg["outbounds"] = JArr(servers + listOf(
             if (s.b("ipv6")) jobj("tag" to "direct", "protocol" to "freedom") else jobj("tag" to "direct", "protocol" to "freedom", "streamSettings" to jobj("sockopt" to jobj("domainStrategy" to "UseIPv4"))),
             block()
-        )
-        if (!custom && needsRelay(profile) && o.relayPort != 0) applyRelay(cfg, cfg.a("outbounds")!![0] as JObj, profile, o.relayPort)
+        ))
+        if (!custom) relays(cfg, servers, profile, o.front, o.relayPort, o.relayPort2)
         if (o.dnsHijack) {
             // Android VPN: answer the apps' plain DNS queries with Xray's own resolver (DoH through the proxy),
             // so servers without UDP support still resolve names.
@@ -291,10 +307,10 @@ object XrayConfig {
         for (item in items) {
             val tag = "o${item.port}"
             val custom = item.profile.s("protocol") == "custom"
-            val ob = if (custom) migrateLegacy(deepCopy(item.profile.o("custom")!!.a("outbounds")!![0]) as JObj).also { it["tag"] = tag } else buildOutbound(item.profile, ts, tag)
-            if (!custom && needsRelay(item.profile) && item.relayPort != 0) applyRelay(cfg, ob, item.profile, item.relayPort)
+            val obs = if (custom) listOf(migrateLegacy(deepCopy(item.profile.o("custom")!!.a("outbounds")!![0]) as JObj).also { it["tag"] = tag }) else serverOutbounds(item.profile, ts, tag, item.front, "f${item.port}")
+            if (!custom) relays(cfg, obs, item.profile, item.front, item.relayPort, item.relayPort2)
             cfg.a("inbounds")!!.add(jobj("tag" to "i${item.port}", "listen" to "127.0.0.1", "port" to item.port, "protocol" to "mixed", "settings" to jobj("auth" to "noauth", "udp" to false)))
-            cfg.a("outbounds")!!.add(ob)
+            cfg.a("outbounds")!!.addAll(obs)
             cfg.o("routing")!!.a("rules")!!.add(jobj("type" to "field", "inboundTag" to jarr("i${item.port}"), "outboundTag" to tag))
         }
         cfg.a("outbounds")!!.add(block())

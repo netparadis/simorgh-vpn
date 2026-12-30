@@ -21,6 +21,8 @@ class Store(private val file: File) {
     val profiles = ArrayList<JObj>()
     val subs = ArrayList<JObj>()
     var selectedId: String? = null
+    /** Cloudflare WARP account (device key and what Cloudflare answered), so it is registered only once. */
+    var warp: JObj? = null
     private val handler = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
     private var pending = false
@@ -37,6 +39,7 @@ class Store(private val file: File) {
                 }
                 for (x in j.a("subs") ?: JArr()) { @Suppress("UNCHECKED_CAST") (x as? JObj)?.let { subs.add(it) } }
                 selectedId = j.s("selectedId").ifEmpty { null }
+                warp = j.o("warp")
             }
         } catch (e: Exception) {
             Logs.add("app", "could not read saved data: ${e.message}")
@@ -58,7 +61,7 @@ class Store(private val file: File) {
         pending = false
         val text = try {
             Json.str(JObj().also {
-                it["settings"] = settings; it["profiles"] = profiles; it["subs"] = subs; it["selectedId"] = selectedId
+                it["settings"] = settings; it["profiles"] = profiles; it["subs"] = subs; it["selectedId"] = selectedId; if (warp != null) it["warp"] = warp
             })
         } catch (e: Exception) {
             return

@@ -179,6 +179,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       ${isAnd() ? '' : opt('add-screen', 'scan-line', 'green', 'scanScreen', 'scanScreenSub')}
       ${isAnd() ? '' : opt('add-qrimg', 'image', 'amber', 'qrImage', 'qrImageSub')}
       ${opt('add-manual', 'code', 'orange', 'manual', 'manualSub')}
+      ${opt('add-warp', 'zap', 'green', 'warpTitle', 'warpSub')}
       ${isAnd() ? opt('add-camera', 'scan-line', 'green', 'scanCamera', 'scanCameraSub') : opt('add-file', 'folder-open', '', 'fromFile', 'fromFileSub')}</div>`);
   }
   function openManual() {
@@ -235,7 +236,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       else if (proto === 'socks') id2 = txt('username', t('fUsername')) + txt('password', t('fPassword'));
       else if (proto === 'hysteria2') id2 = txt('password', t('fPassword')) + sel('hy2.obfs', 'Obfs', [['', none], ['salamander', 'salamander']]) + (f['hy2.obfs'] ? txt('hy2.obfsPassword', 'Obfs password') : '') + txt('hy2.ports', t('fPortHopping'), { ph: '20000-30000' }) + two(txt('hy2.upMbps', 'Up (Mbps)', { num: 1 }), txt('hy2.downMbps', 'Down (Mbps)', { num: 1 }));
       else if (proto === 'tuic') id2 = txt('uuid', 'UUID') + txt('password', t('fPassword')) + two(sel('tuic.congestion', 'Congestion', same('bbr', 'cubic', 'new_reno')), sel('tuic.udpRelayMode', 'UDP relay', same('native', 'quic')));
-      else if (proto === 'wireguard') id2 = txt('wg.privateKey', 'Private key') + txt('wg.publicKey', 'Peer public key') + txt('wg.presharedKey', 'Pre-shared key') + txt('wg.addresses', t('fWgAddresses'), { ph: '10.0.0.2/32, fd00::2/128' }) + two(txt('wg.mtu', 'MTU', { num: 1 }), txt('wg.reserved', 'Reserved', { ph: '0,0,0' }));
+      else if (proto === 'wireguard') id2 = txt('wg.privateKey', 'Private key') + txt('wg.publicKey', 'Peer public key') + txt('wg.presharedKey', 'Pre-shared key') + txt('wg.addresses', t('fWgAddresses'), { ph: '10.0.0.2/32, fd00::2/128' }) + two(txt('wg.mtu', 'MTU', { num: 1 }), txt('wg.reserved', 'Reserved', { ph: '0,0,0' })) + tog('wg.noise', t('fNoise'));
       let h = (d.sub ? `<div class="ed-note">${ic('info')}<span>${t('editSubNote')}</span></div>` : '')
         + sec(t('secServer'), txt('name', t('name'), { rtl: 1 }) + `<div class="ed-two">${txt('address', t('fAddress'), { cls: 'wide' })}${txt('port', t('fPort'), { num: 1 })}</div>`)
         + sec(t('secIdentity'), id2);
@@ -425,7 +426,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       <div class="scroll" id="listWrap"></div>
       <button class="fab rp" data-act="add">${ic('plus')}<span>${t('add')}</span></button>`;
     $('#q').addEventListener('input', (e) => { S.query = e.target.value; renderList(); });
-    renderList(); paintBest();
+    bindChips(); renderList(); paintBest();
   }
   // "connect to the fastest": tests the configs of the current list and connects to the best one
   function paintBest() {
@@ -478,9 +479,24 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     return `<div class="row ${isSel ? 'selected' : ''} ${p.supported ? '' : 'off'}" data-id="${p.id}">
       ${flagHtml(p.country)}
       <div class="row-main"><div class="row-title"><span class="t">${esc(title)}</span>${p.favorite ? `<svg class="fav" viewBox="0 0 24 24">${window.ICONS.star}</svg>` : ''}${live ? `<span class="badge green" style="height:20px;font-size:11px">${t('connected')}</span>` : ''}</div>
-      <div class="row-sub"><bdi>${esc(sub)}</bdi>${p.insecure ? `<span class="warn">· ${t('insecureTag')}</span>` : ''}</div></div>
+      <div class="row-sub"><bdi>${esc(sub)}</bdi>${p.insecure ? `<span class="warn">· ${t('insecureTag')}</span>` : ''}${p.via ? `<span class="via">${ic('link')}${esc(p.viaName ? t('viaTag', { n: p.viaName }) : t('viaGone'))}</span>` : ''}</div></div>
       <div class="row-meta" data-ping="${p.id}">${pingHtml(p)}</div>
       <button class="icon-btn more" data-act="row-menu">${ic('ellipsis-vertical')}</button></div>`;
+  }
+  function chipEdges() {
+    const c = $('#chips'); if (!c) return; const max = c.scrollWidth - c.clientWidth; const x = Math.abs(c.scrollLeft); const rtl = getComputedStyle(c).direction === 'rtl';
+    const start = x > 4; const end = x < max - 4;
+    c.classList.toggle('more-l', rtl ? end : start); c.classList.toggle('more-r', rtl ? start : end);
+  }
+  /** The filter row scrolls with the wheel, by dragging, and brings the chosen filter fully into view. */
+  function bindChips() {
+    const c = $('#chips'); let drag = null;
+    c.addEventListener('wheel', (e) => { if (c.scrollWidth <= c.clientWidth) return; e.preventDefault(); const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : (getComputedStyle(c).direction === 'rtl' ? -e.deltaY : e.deltaY); c.scrollLeft += d; }, { passive: false });
+    c.addEventListener('scroll', chipEdges, { passive: true });
+    c.addEventListener('pointerdown', (e) => { if (e.button === 0 && e.pointerType === 'mouse') drag = { x: e.clientX, left: c.scrollLeft, moved: false }; });
+    window.addEventListener('pointermove', (e) => { if (!drag || !c.isConnected) return; if (!(e.buttons & 1)) { drag = null; c.classList.remove('drag'); return; } const d = e.clientX - drag.x; if (!drag.moved && Math.abs(d) < 6) return; drag.moved = true; c.classList.add('drag'); c.scrollLeft = drag.left - d; });
+    c.addEventListener('click', (e) => { if (drag && drag.moved) { e.stopPropagation(); e.preventDefault(); } }, true);
+    window.addEventListener('pointerup', () => { setTimeout(() => { drag = null; c.classList.remove('drag'); }, 0); });
   }
   function renderList() {
     const wrap = $('#listWrap'); if (!wrap) return;
@@ -491,6 +507,8 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     if (hasMine && subs.length) chips.push(['mine', t('myConfigs')]);
     $('#chips').innerHTML = chips.length > 1 ? chips.map(([k, l]) => `<button class="chip ${S.filter === k ? 'active' : ''}" data-act="filter" data-v="${esc(k)}">${esc(l)}</button>`).join('') : '';
     $('#chips').style.display = chips.length > 1 ? '' : 'none';
+    if (S.chipShown !== S.filter || !$('#chips').dataset.seen) { S.chipShown = S.filter; $('#chips').dataset.seen = '1'; const a = $('#chips .active'); if (a) a.scrollIntoView({ inline: 'center', block: 'nearest' }); }
+    chipEdges();
     const pa = $('#pingAll');
     pa.className = 'head-btn rp' + (S.pingRunning ? ' busy' : ''); pa.innerHTML = S.pingRunning ? `<span class="spinner" style="border-top-color:var(--amber)"></span><span id="pingProg">${t('stop')}${S.pingTotal ? ' · ' + t('pingProgress', { a: num(S.pingTotal - S.pinging.size), b: num(S.pingTotal) }) : ''}</span>` : `${ic('activity')}${t('pingAll')}`;
     const list = filtered();
@@ -503,6 +521,35 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     wrap.scrollTop = top;
     if (!wrap._more) { wrap._more = true; wrap.addEventListener('scroll', () => { if (S.listAll && S.listShown < S.listAll.length && wrap.scrollTop + wrap.clientHeight > wrap.scrollHeight - 900) { const next = S.listAll.slice(S.listShown, S.listShown + 80); S.listShown += next.length; const rows = $('#rows'); if (rows) rows.insertAdjacentHTML('beforeend', next.map(rowHtml).join('')); } }, { passive: true }); }
   }
+  function openChain(id) {
+    const p = profiles().find((x) => x.id === id); if (!p) return; let q = '';
+    const sc = openOverlay(`<div class="dialog"><h3>${ic('link')}${t('chainTitle')}</h3><p style="font-size:12.5px;line-height:1.9">${t('chainHelp', { n: esc(p.name) })}</p><label class="search" style="margin:0">${ic('search')}<input id="cq" placeholder="${esc(t('searchPh'))}"></label><div class="pick-list" id="cl"></div><div class="actions"><button class="btn ghost sm" data-x="close">${t('cancel')}</button></div></div>`, true);
+    const draw = () => {
+      const l = profiles().filter((x) => x.id !== id && x.protocol !== 'custom' && (!q || (x.name + ' ' + x.address + ' ' + (x.country ? window.I18N.country(x.country) : '')).toLowerCase().includes(q))).slice(0, 200);
+      $('#cl', sc).innerHTML = (q ? '' : `<button class="opt ${p.via ? '' : 'on'}" data-v=""><span class="tile">${ic('x')}</span><span class="opt-main"><b>${t('chainNone')}</b></span></button>`) + l.map((x) => `<button class="opt ${p.via === x.id ? 'on' : ''}" data-v="${x.id}">${flagHtml(x.country)}<span class="opt-main"><b>${esc(x.name)}</b><small>${esc(x.desc)}</small></span></button>`).join('');
+    };
+    draw(); $('#cq', sc).addEventListener('input', (e) => { q = e.target.value.trim().toLowerCase(); draw(); });
+    sc.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-x]')) { closeOverlay(); return; }
+      const b = e.target.closest('[data-v]'); if (!b) return; const v = b.dataset.v; closeOverlay();
+      const r = await api.invoke('profiles:via', id, v) || {};
+      if (!r.ok) { if (r.code === 'CHAIN_UNSUPPORTED') toast('err', t('eCHAIN_UNSUPPORTED')); else if (r.code) showConnError(r); } else toast('ok', t(v ? 'chainSet' : 'chainRemoved'));
+    });
+  }
+  async function openWarp() {
+    const sc = openOverlay(`<div class="dialog"><h3>${ic('zap')}${t('warpTitle')}</h3><p style="font-size:13px;line-height:2">${t('warpHelp')}</p><p style="font-size:12px;line-height:1.9;color:var(--muted)">${t('warpTos')} <a href="#" data-x="tos" style="color:var(--primary)">${t('warpTosLink')}</a></p><p id="warpState" style="font-weight:600;min-height:22px"></p><div class="actions"><button class="btn ghost sm" data-x="close">${t('cancel')}</button><button class="btn primary sm" data-x="go">${t('warpGo')}</button></div></div>`, true);
+    sc.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-x]'); if (!b) return; e.preventDefault();
+      if (b.dataset.x === 'tos') { api.invoke('open:external', 'https://www.cloudflare.com/application/terms/'); return; }
+      if (b.dataset.x === 'close') { closeOverlay(); return; }
+      b.disabled = true; $('#warpState', sc).textContent = t('warpRegister');
+      const r = await api.invoke('warp:add').catch((x) => ({ ok: false, detail: String(x && x.message || x) })) || {};
+      if (overlay === sc) closeOverlay();
+      if (!r.ok) { if (r.code !== 'BUSY') toast('err', t('warpFail'), t('warpFailD')); return; }
+      S.filter = 'all'; S.query = ''; go('locations');
+      if (r.works) toast('ok', t('warpOk')); else toast('info', t('warpNoAnswer'), t('warpNoAnswerD'));
+    });
+  }
   function rowMenu(btn) {
     const id = btn.closest('.row').dataset.id; const p = profiles().find((x) => x.id === id); if (!p) return;
     openMenu(btn, [
@@ -510,6 +557,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       { k: 'p', icon: 'activity', label: t('testPing'), fn: () => api.invoke('ping:run', [id]) },
       { k: 'f', icon: 'star', label: p.favorite ? t('removeFav') : t('addFav'), fn: () => api.invoke('profiles:favorite', id, !p.favorite) },
       { k: 'e', icon: 'pencil', label: t('edit'), fn: () => openEdit(id) },
+      ...(p.protocol === 'custom' ? [] : [{ k: 'v', icon: 'link', label: p.via ? t('chainEdit') : t('chainAdd'), fn: () => openChain(id) }]),
       { k: 'q', icon: 'qr-code', label: t('shareQr'), fn: () => openQr(id) },
       { k: 'l', icon: 'copy', label: t('copyLink'), fn: async () => { await api.invoke('profiles:export', [id]); toast('ok', t('copied')); } },
       '-',
@@ -571,6 +619,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
         ${srow('sliders-horizontal', 'orange', t('sAdvanced'), t('sAdvancedD'), chev(), nav('advanced'))}
         ${srow('palette', 'amber', t('sApp'), t('sAppD'), chev(), nav('app'))}
         ${srow('chart-column', 'green', t('usage'), '', chev(), 'data-act="usage"')}
+        ${srow('activity', 'green', t('sConns'), t('sConnsD'), chev(), nav('conns'))}
         ${srow('terminal', '', t('sLogs'), t('sLogsD'), chev(), nav('logs'))}
         ${srow('info', '', t('sAbout'), `${t('version')} ${esc(S.data.appVersion)}`, chev(), nav('about'))}</div>
       </div><div class="subpage" id="subpage"></div>`;
@@ -645,6 +694,8 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
         ${srow('activity', '', t('aPingMode'), '', sel('pingMode', [['real', t('aPingReal')], ['tcp', t('aPingTcp')]], s.pingMode))}
         <div class="sblock"><label class="field" style="margin:0"><span>${t('aTestUrl')}</span><input class="input ltr" data-k="testUrl" value="${esc(s.testUrl)}"></label></div>
         ${srow('file-text', '', t('aLog'), '', sel('logLevel', [['none', 'none'], ['error', 'error'], ['warning', 'warning'], ['info', 'info'], ['debug', 'debug']], s.logLevel))}</div></div>`;
+    } else if (p === 'conns') {
+      h = subHead(t('sConns'), `<button class="head-btn icon" data-act="conns-clear" title="${t('clear')}">${ic('trash-2')}</button>`) + `<div class="chips" style="padding:0 20px 12px">${['all', 'proxy', 'direct', 'block'].map((k) => `<button class="chip ${(S.connFilter || 'all') === k ? 'active' : ''}" data-act="conn-filter" data-v="${k}">${t(k === 'all' ? 'all' : 'route_' + k)}</button>`).join('')}</div><div class="scroll" id="connBox"></div>`;
     } else if (p === 'logs') {
       h = subHead(t('sLogs'), `<button class="head-btn icon" data-act="logs-copy" title="${t('copyAll')}">${ic('copy')}</button><button class="head-btn icon" data-act="logs-clear" title="${t('clear')}">${ic('trash-2')}</button>`) + `<div class="scroll"><div class="logs" id="logBox"></div></div>`;
     } else if (p === 'about') {
@@ -658,9 +709,19 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     }
     el.innerHTML = h;
     if (p === 'logs') { loadLogs(); }
+    if (p === 'conns') { clearInterval(connTimer); loadConns(); connTimer = setInterval(() => { if (S.subpage !== 'conns' || S.view !== 'settings') { clearInterval(connTimer); connTimer = null; } else if (!document.hidden && !pressed) loadConns(); }, 1500); }
     const aq = $('#appQ'); if (aq) aq.addEventListener('input', (e) => { S.appQuery = e.target.value; const pos = e.target.selectionStart; renderSubpage(); const n = $('#appQ'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
   }
   function logLine(l) { const c = /\b(error|fatal|failed)\b/i.test(l.text) ? 'e' : /\bwarn/i.test(l.text) ? 'w' : l.src === 'app' ? 'a' : ''; return `<div class="${c}">${esc(l.text)}</div>`; }
+  let connTimer = null;
+  async function loadConns() {
+    const d = await api.invoke('conns:get').catch(() => null); const box = $('#connBox'); if (!box || !d) return;
+    const f = S.connFilter || 'all'; const rows = d.rows.filter((r) => f === 'all' || r.route === f).slice(0, 200);
+    if (!rows.length) { box.innerHTML = `<div class="empty"><div class="em-ic">${ic('activity')}</div><b>${t(d.connected ? 'connsEmpty' : 'connsOff')}</b></div>`; return; }
+    const top = box.scrollTop; const now = Date.now(); const cls = { proxy: 'blue', direct: 'green', block: 'red' };
+    box.innerHTML = '<div class="card">' + rows.map((r) => `<div class="conn"><span class="dot ${r.live || now - r.last < 5000 ? 'on' : ''}"></span><div class="conn-main"><b title="${esc(r.host)}">${esc(r.host)}</b><small>${r.proc ? `<bdi>${esc(r.proc)}</bdi>` : ''}<bdi>${esc(r.net)}:${r.port}</bdi>${r.n > 1 ? `<span>×${num(r.n)}</span>` : ''}${r.up + r.down > 0 ? `<bdi>${esc(fmtBytes(r.up + r.down))}</bdi>` : ''}${now - r.last >= 60000 ? `<span>${ago(r.last)}</span>` : ''}</small></div><span class="badge ${cls[r.route]}">${t('route_' + r.route)}</span></div>`).join('') + '</div>';
+    box.scrollTop = top;
+  }
   async function loadLogs() {
     const box = $('#logBox'); if (!box) return;
     const logs = await api.invoke('logs:get') || [];
@@ -785,7 +846,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     'tun-repair': async () => { if (!(await confirmDlg(t('tunRepairQ'), t('tunRepair')))) return; toast('info', t('tunRepairing')); const x = await api.invoke('tun:repair'); if (x && x.ok) toast('ok', t('tunRepaired')); else toast('err', t('eERROR'), x && x.error); },
     add: openAdd, 'add-clip': async () => reportImport(await api.invoke('import:clipboard')), 'add-sub': () => openSubDialog(''),
     'add-screen': async () => reportImport(await api.invoke('import:qrScreen')), 'add-qrimg': async () => reportImport(await api.invoke('import:qrImage')),
-    'add-manual': openManual, 'add-file': async () => reportImport(await api.invoke('import:file')),
+    'add-warp': openWarp, 'add-manual': openManual, 'add-file': async () => reportImport(await api.invoke('import:file')),
     'ping-all': () => { if (S.pingRunning) api.invoke('ping:stop'); else api.invoke('ping:run', filtered().map((p) => p.id)); },
     'loc-menu': (el) => openMenu(el, [
       { k: 'p', icon: 'clipboard-paste', label: t('pasteClipboard'), fn: async () => reportImport(await api.invoke('import:clipboard')) },
@@ -814,21 +875,25 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     'app-add-name': async () => { const v = $('#appName').value.trim().replace(/^.*[\\/]/, ''); if (!v) return; const cur = (st().splitApps || []).slice(); if (!cur.find((c) => c.name.toLowerCase() === v.toLowerCase())) cur.push({ name: v }); await setS({ splitApps: cur, splitMode: st().splitMode === 'off' ? 'exclude' : st().splitMode }); renderSubpage(); },
     'app-del': async (el) => { const cur = (st().splitApps || []).slice(); cur.splice(Number(el.dataset.i), 1); await setS({ splitApps: cur }); renderSubpage(); },
     'logs-copy': async () => { const logs = await api.invoke('logs:get') || []; await api.invoke('clipboard:write', logs.map((l) => l.text).join('\n')); toast('ok', t('copied')); },
+    'conn-filter': (el) => { S.connFilter = el.dataset.v; renderSubpage(); }, 'conns-clear': async () => { await api.invoke('conns:clear'); loadConns(); },
     'logs-clear': async () => { await api.invoke('logs:clear'); loadLogs(); },
     'open-data': () => api.invoke('open:dataDir'),
     'relaunch-admin': async () => { const x = await api.invoke('admin:relaunch') || {}; if (!x.ok && x.error === 'dev') toast('info', t('devOnly')); },
     reset: async () => { if (await confirmDlg(t('resetQ'), t('delete'), true)) { await api.invoke('data:reset'); toast('ok', t('deleted')); } },
     quit: () => api.invoke('app:quit'),
   };
+  let lastClick = { id: null, t: 0 };
   document.addEventListener('pointerdown', ripple);
   document.addEventListener('click', (e) => {
     if (menuEl && !e.target.closest('.menu')) closeMenu();
     const el = e.target.closest('[data-act]');
     if (el) { const fn = A[el.dataset.act]; if (fn) { fn(el, e); return; } }
     const row = e.target.closest('.row[data-id]');
-    if (row) selectProfile(row.dataset.id, isAnd() && row.dataset.id === S.data.selectedId && S.status.state === 'disconnected');
+    if (row) {
+      const id = row.dataset.id; const now = Date.now(); const twice = lastClick.id === id && now - lastClick.t < 450; lastClick = { id: twice ? null : id, t: now };
+      selectProfile(id, twice);
+    }
   });
-  document.addEventListener('dblclick', (e) => { const row = e.target.closest('.row[data-id]'); if (row && !e.target.closest('[data-act]')) selectProfile(row.dataset.id, true); });
   document.addEventListener('change', async (e) => {
     const el = e.target;
     if (el.dataset.list) { await setS({ [el.dataset.list]: el.value.split(/[\r\n]+/).map((x) => x.trim()).filter(Boolean) }); return; }
@@ -860,7 +925,14 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     updateHome();
     if (S.view === 'locations') renderList();
   }
-  api.on((type, payload) => {
+  // A click only counts when it starts and ends on the same element. Live updates redraw the lists, so an
+  // update arriving while the button is down used to swallow the click: hold updates until it is released.
+  let pressed = false; let pressTimer = null; const held = [];
+  function release() { if (!pressed) return; pressed = false; clearTimeout(pressTimer); setTimeout(() => { while (held.length && !pressed) onPush(...held.shift()); }, 0); }
+  window.addEventListener('pointerdown', () => { pressed = true; clearTimeout(pressTimer); pressTimer = setTimeout(release, 1500); }, true);
+  for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, release, true);
+  api.on((type, payload) => { if (pressed || held.length) held.push([type, payload]); else onPush(type, payload); });
+  function onPush(type, payload) {
     if (type === 'data') {
       const langChanged = S.data && payload.settings.language !== window.I18N.lang;
       const sig = (d) => ({ p: JSON.stringify([d.profiles, d.selectedId]), u: JSON.stringify(d.subs), s: JSON.stringify([d.settings, d.admin, d.versions, d.cores]) });
@@ -895,8 +967,8 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       if (S.view === 'locations') renderList();
     } else if (type === 'log') {
       const box = $('#logBox'); if (box) { if (!box.querySelector('div')) box.innerHTML = ''; box.insertAdjacentHTML('beforeend', logLine(payload)); const sc = box.parentElement; if (sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80) sc.scrollTop = sc.scrollHeight; }
-    }
-  });
+    } else if (type === 'warp') { const el = $('#warpState'); if (el) el.textContent = payload.stage === 'scan' ? t('warpScan', { a: num(payload.i), b: num(payload.n) }) : t('warpRegister'); }
+  }
 
   window.__back = () => { if (menuEl) { closeMenu(); return true; } if (overlay) { closeOverlay(); return true; } if (S.subpage) { closeSub(); return true; } if (S.view !== 'home') { go(S.view === 'usage' ? (S.prevView || 'home') : 'home'); return true; } return false; };
   // hooks used by the automated screenshot run

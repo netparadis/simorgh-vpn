@@ -22,7 +22,7 @@ object Net {
     }
 
     /** GET through the local HTTP proxy port of a core (0 = direct). Follows redirects. */
-    fun http(url: String, proxyPort: Int = 0, timeoutMs: Int = 8000, headers: Map<String, String> = emptyMap()): Response {
+    fun http(url: String, proxyPort: Int = 0, timeoutMs: Int = 8000, headers: Map<String, String> = emptyMap(), body: String? = null): Response {
         val t0 = System.nanoTime()
         var conn: HttpURLConnection? = null
         try {
@@ -38,6 +38,7 @@ object Net {
                 c.useCaches = false
                 c.setRequestProperty("Connection", "close")
                 for ((k, v) in headers) c.setRequestProperty(k, v)
+                if (body != null) { c.requestMethod = "POST"; c.doOutput = true; c.outputStream.use { it.write(body.toByteArray()) } }
                 val code = c.responseCode
                 val loc = c.getHeaderField("Location")
                 if (code in 300..399 && loc != null && redirects < 5) {

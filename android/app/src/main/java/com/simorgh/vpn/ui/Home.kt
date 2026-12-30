@@ -279,6 +279,8 @@ fun errorText(code: String): String = tr(
     when (code) {
         "NO_PROFILE" -> "err_no_profile"
         "UNSUPPORTED" -> "err_unsupported"
+        "CHAIN_UNSUPPORTED" -> "err_chain_unsupported"
+        "CHAIN_MISSING" -> "err_chain_missing"
         "VPN_DENIED" -> "err_vpn_denied"
         "TUN_FAILED" -> "err_tun"
         "CORE_EXIT" -> "err_core_exit"

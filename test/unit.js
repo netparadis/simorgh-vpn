@@ -14,6 +14,50 @@ const test = (name, fn) => { try { fn(); n++; } catch (e) { console.error('FAIL 
 const U = '8f3a1b2c-1111-4222-8333-444455556666';
 const b64 = (s) => Buffer.from(s).toString('base64');
 
+test('clash configs', () => {
+  const S = require('./clash-samples'); const { parseProxies } = require('../src/main/clash');
+  const r = parser.parseMany(S[0]); const p = r.profiles;
+  assert.deepStrictEqual(p.map((x) => x.protocol), ['vless', 'vmess', 'shadowsocks', 'trojan', 'hysteria2', 'tuic', 'wireguard']);
+  assert.strictEqual(r.errors.length, 2);
+  assert.strictEqual(p[0].name, '🇩🇪 Berlin #1'); assert.strictEqual(p[0].tls.type, 'reality'); assert.strictEqual(p[0].tls.shortId, '0123'); assert.strictEqual(p[0].flow, 'xtls-rprx-vision');
+  assert.strictEqual(p[1].name, "Bob's, ws"); assert.strictEqual(p[1].address, '2001:db8::1'); assert.strictEqual(p[1].transport.host, 'cdn.example.com'); assert.strictEqual(p[1].transport.path, '/a?x=1&ed=2048'); assert.strictEqual(p[1].tls.allowInsecure, true);
+  assert.strictEqual(p[2].password, "p#w: 'x'"); assert.strictEqual(p[2].plugin, 'obfs-local'); assert.strictEqual(p[2].pluginOpts, 'obfs=tls;obfs-host=bing.com');
+  assert.deepStrictEqual(p[3].tls.alpn, ['h2', 'http/1.1']); assert.strictEqual(p[3].transport.serviceName, 'svc'); assert.strictEqual(p[3].password, '12345');
+  assert.strictEqual(p[4].hy2.ports, '20000-30000'); assert.strictEqual(p[4].hy2.upMbps, 50); assert.deepStrictEqual(p[4].tls.alpn, ['h3']);
+  assert.deepStrictEqual(p[6].wg.reserved, [1, 2, 3]); assert.deepStrictEqual(p[6].wg.addresses, ['172.16.0.2/32', 'fd01::2/128']);
+  const q = parser.parseMany(S[1]).profiles; assert.strictEqual(q.length, 2); assert.strictEqual(q[1].transport.type, 'httpupgrade'); assert.strictEqual(q[1].transport.host, 'h.example.com');
+  assert.strictEqual(parser.parseMany(S[2]).profiles.length, 2); assert.strictEqual(parser.parseMany(S[3]).profiles.length, 0); assert.strictEqual(parser.parseMany(S[4]).profiles.length, 0); assert.strictEqual(parser.parseMany(S[5]).profiles.length, 1);
+  // compare the small reader with a complete YAML implementation where one is installed
+  let yaml = null; try { yaml = require('js-yaml'); } catch { /* optional */ }
+  if (yaml) { const text = (v) => (v === null ? '' : Array.isArray(v) ? v.map(text) : typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, text(x)])) : String(v)); for (const s of S.slice(0, 4)) assert.deepStrictEqual(parseProxies(s), text(yaml.load(s).proxies)); }
+});
+test('WARP account and noise', () => {
+  const warp = require('../src/main/warp'); const k = warp.newKeys(); assert.strictEqual(Buffer.from(k.privateKey, 'base64').length, 32); assert.strictEqual(Buffer.from(k.publicKey, 'base64').length, 32);
+  const acc = warp.accountFrom({ config: { client_id: 'AQID', peers: [{ public_key: 'PEER=' }], interface: { addresses: { v4: '172.16.0.2', v6: '2606:4700::2' } } } }, k.privateKey);
+  const p = warp.profileFor(acc, '162.159.192.7', 2408); assert.deepStrictEqual(p.wg.reserved, [1, 2, 3]); assert.strictEqual(p.wg.noise, true); assert.strictEqual(p.wg.mtu, 1280);
+  assert.strictEqual(resolveCore(p, { core: 'singbox' }).core, 'xray', 'noise needs Xray');
+  assert.strictEqual(genX.buildXray(p, {}, { mixedPort: 1 }).outbounds[0].streamSettings.finalmask.udp[0].type, 'noise');
+  const front = parser.parseLink(`vless://${U}@f.example.com:443?security=tls#front`);
+  const c = genX.buildXray(p, {}, { mixedPort: 1, front }); assert.strictEqual(c.outbounds[0].streamSettings.finalmask, undefined); assert.strictEqual(c.outbounds[0].streamSettings.sockopt.dialerProxy, 'front');
+  const list = warp.candidates(14); assert.strictEqual(new Set(list.map((x) => x[0])).size, 14);
+  const hy = parser.parseLink('hy2://pw@h.example.com:443#h'); const xh = parser.parseLink(`vless://${U}@x.example.com:443?type=xhttp&security=tls#x`);
+  assert.throws(() => resolveCore(hy, {}, xh), (e) => e.code === 'CHAIN_UNSUPPORTED'); assert.strictEqual(resolveCore(hy, {}, front).core, 'singbox');
+});
+test('connection list', () => {
+  const { ConnLog, parseAccess } = require('../src/main/connlog');
+  assert.deepStrictEqual(parseAccess('2026/12/30 23:43:37.5 from tcp:127.0.0.1:5 accepted tcp:192.0.2.2:18080 [mixed-in >> proxy]'), { host: '192.0.2.2', port: 18080, net: 'tcp', route: 'proxy' });
+  assert.deepStrictEqual(parseAccess('x from 127.0.0.1:5 accepted //a.example.com:443 [mixed-in -> direct]'), { host: 'a.example.com', port: 443, net: 'tcp', route: 'direct' });
+  assert.deepStrictEqual(parseAccess('x from 127.0.0.1:5 accepted http://a.example.com/x?y=1:2 [mixed-in -> block]'), { host: 'a.example.com', port: 80, net: 'tcp', route: 'block' });
+  assert.strictEqual(parseAccess('x from 1 accepted udp:1.1.1.1:53 [mixed-in -> dns-out]'), null); assert.strictEqual(parseAccess('x accepted tcp:a:1 [direct-in -> direct]'), null);
+  const l = new ConnLog(); const conn = (id, ip, host, up, extra) => ({ id, upload: up, download: up * 2, chains: ['proxy'], metadata: Object.assign({ network: 'tcp', destinationIP: ip, destinationPort: '443', host, processPath: 'C:\\Apps\\chrome.exe', type: 'tun/tun-in' }, extra) });
+  l.access('x from tcp:127.0.0.1:5 accepted tcp:9.9.9.9:443 [mixed-in -> direct]', true);
+  l.live({ connections: [conn('1', '9.9.9.9', 'site.ir', 10), conn('2', '8.8.4.4', 'g.example.com', 5), conn('3', '8.8.4.4', 'g.example.com', 5), conn('4', '5.5.5.5', '', 1, { processPath: 'C:\\x\\xray.exe' })] });
+  l.live({ connections: [conn('2', '8.8.4.4', 'g.example.com', 50)] });
+  const rows = l.list(); assert.strictEqual(rows.length, 2);
+  const g = rows.find((x) => x.host === 'g.example.com'); assert.deepStrictEqual([g.n, g.live, g.up, g.down, g.route, g.proc], [2, 1, 55, 110, 'proxy', 'chrome.exe']);
+  const ir = rows.find((x) => x.host === 'site.ir'); assert.deepStrictEqual([ir.route, ir.live], ['direct', 0]);
+  for (let i = 0; i < 400; i++) l.access(`x accepted tcp:h${i}.com:443 [mixed-in -> proxy]`); assert.ok(l.list().length <= 300);
+});
 test('vless reality', () => {
   const p = parser.parseLink(`vless://${U}@de.example.net:443?type=tcp&security=reality&pbk=PUB&sid=ab12&sni=www.site.com&fp=firefox&flow=xtls-rprx-vision&spx=%2Fx#%F0%9F%87%A9%F0%9F%87%AA%20Germany%201`);
   assert.strictEqual(p.protocol, 'vless'); assert.strictEqual(p.address, 'de.example.net'); assert.strictEqual(p.port, 443);

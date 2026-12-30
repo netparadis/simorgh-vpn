@@ -10,6 +10,7 @@ const SB_TRANSPORTS = ['tcp', 'ws', 'grpc', 'h2', 'httpupgrade', 'quic', 'udp'];
 function supports(p) {
   if (p.protocol === 'custom') return p.customCore === 'singbox';
   if (!SB_PROTOCOLS.includes(p.protocol)) return false;
+  if (p.wg && p.wg.noise) return false;
   const t = p.transport || { type: 'tcp' };
   if (!SB_TRANSPORTS.includes(t.type || 'tcp')) return false;
   if (t.type === 'tcp' && t.headerType === 'http') return false;
@@ -110,6 +111,14 @@ function buildWireguardEndpoint(p, tag) {
   });
 }
 
+/** Adds a server to a config; with `front`, it is dialled through that other server (a two-hop chain). */
+function addServer(cfg, p, s, tag, front, frontTag) {
+  const put = (x, tg, st) => { const o = x.protocol === 'wireguard' ? buildWireguardEndpoint(x, tg) : buildOutbound(x, st, tg); if (x.protocol === 'wireguard') (cfg.endpoints = cfg.endpoints || []).push(o); else cfg.outbounds.push(o); return o; };
+  const main = put(front ? innerOf(p) : p, tag, front ? Object.assign({}, s, { fragment: false }) : s);
+  if (front) { put(front, frontTag, s); main.detour = frontTag; }
+}
+const innerOf = (p) => require('./coresel').innerOf(p);
+
 function matchers(entries) {
   const m = { domain: [], domain_suffix: [], domain_keyword: [], domain_regex: [], ip_cidr: [] };
   for (const e of splitEntries(entries)) {
@@ -175,11 +184,7 @@ function buildSingbox(profile, s, o) {
     for (const x of obs.slice(1)) { if (x.detour === orig) x.detour = 'proxy'; if (Array.isArray(x.outbounds)) x.outbounds = x.outbounds.map((y) => (y === orig ? 'proxy' : y)); }
     cfg.outbounds.push(...obs.filter((x) => x.tag !== 'direct'));
     if (profile.custom.endpoints) cfg.endpoints = profile.custom.endpoints;
-  } else if (profile.protocol === 'wireguard') {
-    cfg.endpoints = [buildWireguardEndpoint(profile, 'proxy')];
-  } else {
-    cfg.outbounds.push(buildOutbound(profile, s, 'proxy'));
-  }
+  } else addServer(cfg, profile, s, 'proxy', o.front, 'front');
   cfg.outbounds.push({ type: 'direct', tag: 'direct' });
 
   // ---- dns
@@ -245,8 +250,7 @@ function buildSingboxBatch(items, s) {
   for (const it of items) {
     const tag = 'o' + it.port;
     const p = it.profile;
-    if (p.protocol === 'custom') { const ob = JSON.parse(JSON.stringify(p.custom.outbounds[0])); ob.tag = tag; cfg.outbounds.push(ob); } else if (p.protocol === 'wireguard') cfg.endpoints.push(buildWireguardEndpoint(p, tag));
-    else cfg.outbounds.push(buildOutbound(p, s, tag));
+    if (p.protocol === 'custom') { const ob = JSON.parse(JSON.stringify(p.custom.outbounds[0])); ob.tag = tag; cfg.outbounds.push(ob); } else addServer(cfg, p, s, tag, it.front, 'f' + it.port);
     cfg.inbounds.push({ type: 'mixed', tag: 'i' + it.port, listen: '127.0.0.1', listen_port: it.port });
     cfg.route.rules.push({ inbound: ['i' + it.port], outbound: tag });
   }

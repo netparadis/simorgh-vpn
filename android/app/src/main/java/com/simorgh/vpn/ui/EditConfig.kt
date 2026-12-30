@@ -226,6 +226,7 @@ fun EditConfigScreen() {
                             Text(form, "wg.mtu", "MTU", Modifier.weight(1f), number = true)
                             Text(form, "wg.reserved", "Reserved", Modifier.weight(1f), placeholder = "0,0,0")
                         }
+                        Switch(form, "wg.noise", tr("f_noise"))
                     }
                 }
             }

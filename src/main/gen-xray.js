@@ -99,10 +99,11 @@ function buildOutbound(p, s, tag) {
       break;
     case 'wireguard':
       o.settings = clean({
-        secretKey: p.wg.privateKey, address: p.wg.addresses, mtu: p.wg.mtu || 1420,
+        secretKey: p.wg.privateKey, address: p.wg.addresses, mtu: p.wg.mtu || 1420, noKernelTun: true,
         reserved: p.wg.reserved && p.wg.reserved.length === 3 ? p.wg.reserved : undefined,
         peers: [clean({ publicKey: p.wg.publicKey, preSharedKey: p.wg.presharedKey || undefined, endpoint: (p.address.includes(':') ? `[${p.address}]` : p.address) + ':' + p.port })],
       });
+      if (p.wg.noise) o.streamSettings = { finalmask: { udp: [{ type: 'noise', settings: { reset: '60-120', noise: [{ rand: '40-90', delay: '5-15' }, { rand: '20-60', delay: '5-15' }] } }] } };
       return o;
     default:
       throw new Error('Xray does not support protocol: ' + p.protocol);
@@ -163,12 +164,25 @@ function needsRelay(p) {
   return !!process.env.SIMORGH_FORCE_RELAY || !isPrivateHost(p.address);
 }
 
-function applyRelay(cfg, ob, p, relayPort) {
+/** Adds a server to a config; with `front`, it is dialled through that other server (a two-hop chain). */
+function serverOutbounds(p, s, tag, front, frontTag) {
+  if (!front) return [buildOutbound(p, s, tag)];
+  const main = buildOutbound(require('./coresel').innerOf(p), Object.assign({}, s, { fragment: false }), tag);
+  main.streamSettings = Object.assign(main.streamSettings || {}, { sockopt: { dialerProxy: frontTag } });
+  return [main, buildOutbound(front, s, frontTag)];
+}
+/** Relays for whichever of the two needs one. The relay of the second server leaves through the first. */
+function relays(cfg, obs, p, front, relayPort, relayPort2) {
+  if (needsRelay(p) && relayPort) { applyRelay(cfg, obs[0], p, relayPort, front ? obs[1].tag : null); if (front) delete obs[0].streamSettings.sockopt; }
+  if (front && needsRelay(front) && relayPort2) applyRelay(cfg, obs[1], front, relayPort2);
+}
+
+function applyRelay(cfg, ob, p, relayPort, via) {
   const t = (p.transport && p.transport.type) || 'tcp';
   const tag = 'relay' + relayPort;
   cfg.inbounds.push({ tag: tag + '-in', listen: '127.0.0.1', port: relayPort, protocol: 'dokodemo-door', settings: { address: p.address, port: p.port, network: t === 'kcp' ? 'udp' : 'tcp' } });
-  cfg.outbounds.push({ tag: tag + '-out', protocol: 'freedom' });
-  cfg.routing.rules.unshift({ type: 'field', inboundTag: [tag + '-in'], outboundTag: tag + '-out' });
+  if (!via) cfg.outbounds.push({ tag: tag + '-out', protocol: 'freedom' });
+  cfg.routing.rules.unshift({ type: 'field', inboundTag: [tag + '-in'], outboundTag: via || tag + '-out' });
   ob.settings.address = '127.0.0.1'; ob.settings.port = relayPort;
   const ss = ob.streamSettings || {};
   for (const k of ['wsSettings', 'httpupgradeSettings', 'xhttpSettings']) if (ss[k] && !ss[k].host) ss[k].host = p.address;
@@ -243,12 +257,12 @@ function buildXray(profile, s, o) {
   if (profile.protocol === 'custom') cfg.outbounds = customOutbounds(profile);
   else {
     cfg.outbounds = [
-      buildOutbound(profile, s, 'proxy'),
+      ...serverOutbounds(profile, s, 'proxy', o.front, 'front'),
       s.ipv6 ? { tag: 'direct', protocol: 'freedom' } : { tag: 'direct', protocol: 'freedom', streamSettings: { sockopt: { domainStrategy: 'UseIPv4' } } },
       BLOCK(),
     ];
   }
-  if (profile.protocol !== 'custom' && needsRelay(profile) && o.relayPort) applyRelay(cfg, cfg.outbounds[0], profile, o.relayPort);
+  if (profile.protocol !== 'custom') relays(cfg, cfg.outbounds, profile, o.front, o.relayPort, o.relayPort2);
   if (o.dnsHijack) {
     // Android VPN: answer the apps' plain DNS queries with Xray's own resolver (DoH through the proxy),
     // so servers without UDP support still resolve names.
@@ -256,6 +270,14 @@ function buildXray(profile, s, o) {
     cfg.dns = { servers: [/^(local|localhost|system)$/i.test(remote) ? 'localhost' : remote.replace(/^tls:\/\//, 'tcp://').replace(/^udp:\/\//, '')], queryStrategy: s.ipv6 ? 'UseIP' : 'UseIPv4' };
     cfg.outbounds.push({ tag: 'dns-out', protocol: 'dns' });
     cfg.routing.rules.unshift({ type: 'field', inboundTag: ['mixed-in'], port: '53', outboundTag: 'dns-out' });
+  } else if (profile.protocol === 'wireguard') {
+    // WireGuard needs addresses, not names: resolve through the tunnel, or the local network's (often forged) answers would be used
+    const remote = String(s.remoteDns || 'https://1.1.1.1/dns-query');
+    if (!/^(local|localhost|system)$/i.test(remote)) {
+      const servers = [remote.replace(/^tls:\/\//, 'tcp://').replace(/^udp:\/\//, '')];
+      if (s.bypassIran) servers.push({ address: 'localhost', domains: ['geosite:category-ir', 'regexp:.+\\.ir$'], skipFallback: true });
+      cfg.dns = { servers, queryStrategy: s.ipv6 ? 'UseIP' : 'UseIPv4' };
+    }
   }
   if (o.directPort) {
     // a local door straight to the "direct" outbound: lets the app tell "my internet is down" from "the server is down"
@@ -276,11 +298,11 @@ function buildXrayBatch(items, s) {
   const ts = Object.assign({}, s, { mux: false });
   for (const it of items) {
     const tag = 'o' + it.port;
-    let ob;
-    if (it.profile.protocol === 'custom') { ob = migrateLegacy(JSON.parse(JSON.stringify(it.profile.custom.outbounds[0]))); ob.tag = tag; } else ob = buildOutbound(it.profile, ts, tag);
-    if (it.profile.protocol !== 'custom' && needsRelay(it.profile) && it.relayPort) applyRelay(cfg, ob, it.profile, it.relayPort);
+    let obs;
+    if (it.profile.protocol === 'custom') { obs = [migrateLegacy(JSON.parse(JSON.stringify(it.profile.custom.outbounds[0])))]; obs[0].tag = tag; } else obs = serverOutbounds(it.profile, ts, tag, it.front, 'f' + it.port);
+    if (it.profile.protocol !== 'custom') relays(cfg, obs, it.profile, it.front, it.relayPort, it.relayPort2);
     cfg.inbounds.push({ tag: 'i' + it.port, listen: '127.0.0.1', port: it.port, protocol: 'mixed', settings: { auth: 'noauth', udp: false } });
-    cfg.outbounds.push(ob);
+    cfg.outbounds.push(...obs);
     cfg.routing.rules.push({ type: 'field', inboundTag: ['i' + it.port], outboundTag: tag });
   }
   cfg.outbounds.push(BLOCK());

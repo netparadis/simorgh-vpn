@@ -393,7 +393,7 @@ object LinkParser {
         val q = u.query
         val reserved = list(q["reserved"]).mapNotNull { parseIntJs(it.toString()) }
         val addresses = JArr(list(orEmpty(q, "address", "ip").ifEmpty { "10.0.0.2/32" }).map { a -> val s = a.toString(); if (s.contains('/')) s else s + (if (s.contains(':')) "/128" else "/32") })
-        return jobj(
+        val p = jobj(
             "id" to newId(), "protocol" to "wireguard", "name" to u.fragment.ifEmpty { "${u.host}:${u.port}" },
             "address" to u.host, "port" to toPort(u.port, 51820),
             "wg" to jobj(
@@ -402,6 +402,9 @@ object LinkParser {
             ),
             "transport" to jobj("type" to "udp"), "tls" to jobj("type" to "none")
         )
+        // random packets before the handshake, so it is not recognised as WireGuard (used for WARP)
+        if (isTrue(q["noise"])) p.o("wg")!!["noise"] = true
+        return p
     }
 
     fun parseCustomJson(text: String, name: String? = null): JObj {
@@ -499,6 +502,7 @@ object LinkParser {
         if (t.startsWith("{") || t.startsWith("[")) {
             try {
                 val j = try { Json.parse(t) } catch (e: Exception) { Json.parse(stripJsonComments(t)) }
+                ((j as? Map<*, *>)?.get("proxies") as? List<*>)?.let { return Clash.toProfiles(it) }
                 val arr: List<Any?> = if (j is List<*>) j else listOf(j)
                 for (item in arr) {
                     try {
@@ -514,6 +518,10 @@ object LinkParser {
                 errors.add(ParseError("(json)", "invalid JSON: " + (e.message ?: "")))
             }
             return ParseResult(profiles, errors)
+        }
+        // a Clash / mihomo YAML config: take the servers from its "proxies" list
+        if (Regex("^proxies[ \\t]*:", RegexOption.MULTILINE).containsMatchIn(t)) {
+            return try { Clash.parse(t) } catch (e: Exception) { errors.add(ParseError("(clash)", e.message ?: "invalid")); ParseResult(profiles, errors) }
         }
         // links may be embedded in other text; each one runs up to the next link or the end of its line
         for (rawLine in t.split(Regex("[\\r\\n]+"))) {

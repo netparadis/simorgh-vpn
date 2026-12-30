@@ -11,6 +11,11 @@
     pingAll: 'پینگ همه', stop: 'توقف', add: 'افزودن', searchPh: 'جستجوی کشور یا کانفیگ', all: 'همه', favorites: 'علاقه‌مندی‌ها', myConfigs: 'کانفیگ‌های من',
     testing: 'تست…', noResponse: 'بدون پاسخ', unsupported: 'ناسازگار', sortByPing: 'مرتب‌سازی بر اساس پینگ', nothingFound: 'موردی پیدا نشد',
     emptyListTitle: 'هنوز کانفیگی اضافه نشده', emptyListSub: 'لینک کانفیگ، QR یا لینک اشتراک خود را اضافه کنید',
+    fNoise: 'نویز ضد فیلتر (فقط Xray)',
+    chainAdd: 'زنجیره با سرور دیگر', chainEdit: 'تغییر زنجیره', chainTitle: 'زنجیرهٔ دو سرور', chainHelp: 'ترافیک اول از سروری که اینجا انتخاب می‌کنید رد می‌شود و بعد از «{n}» خارج می‌شود. IP نهایی مال «{n}» است. سرعت به کندترین سرور محدود می‌شود.', chainNone: 'بدون زنجیره (اتصال مستقیم)', chainSet: 'زنجیره تنظیم شد', chainRemoved: 'زنجیره برداشته شد', viaTag: 'از طریق {n}', viaGone: 'سرور اول زنجیره حذف شده',
+    eCHAIN_UNSUPPORTED: 'این دو کانفیگ را نمی‌شود با هم زنجیر کرد؛ هیچ هسته‌ای هر دو را پشتیبانی نمی‌کند.', eCHAIN_MISSING: 'سرور اول این زنجیره حذف شده. از منوی کانفیگ «تغییر زنجیره» را بزنید.',
+    warpTitle: 'WARP رایگان کلودفلر', warpSub: 'ساخت کانفیگ رایگان، بدون سرور', warpHelp: 'یک کانفیگ WARP ساخته می‌شود و چند آدرس کلودفلر روی اینترنت شما امتحان می‌شود تا آدرسی که جواب می‌دهد پیدا شود. حدود نیم دقیقه طول می‌کشد.', warpTos: 'با ساخت کانفیگ، شرایط استفادهٔ کلودفلر را می‌پذیرید.', warpTosLink: 'متن شرایط', warpGo: 'قبول و ساخت', warpRegister: 'در حال ثبت در کلودفلر…', warpScan: 'تست آدرس {a} از {b}…', warpOk: 'کانفیگ WARP آماده است', warpFail: 'ثبت در کلودفلر انجام نشد', warpFailD: 'با یک کانفیگ دیگر وصل شوید و دوباره امتحان کنید.', warpNoAnswer: 'WARP ساخته شد ولی روی این اینترنت جواب نداد', warpNoAnswerD: 'از منوی آن «زنجیره با سرور دیگر» را بزنید تا از داخل یک سرور سالم رد شود.',
+    sConns: 'اتصال‌های زنده', sConnsD: 'کدام سایت از VPN و کدام مستقیم می‌رود', connsEmpty: 'هنوز اتصالی دیده نشده', connsOff: 'وصل شوید تا اتصال‌ها دیده شوند', route_proxy: 'از VPN', route_direct: 'مستقیم', route_block: 'مسدود',
     testPing: 'تست پینگ', edit: 'ویرایش', shareQr: 'اشتراک با QR', copyLink: 'کپی لینک', addFav: 'افزودن به علاقه‌مندی‌ها', removeFav: 'حذف از علاقه‌مندی‌ها', delete: 'حذف', connectThis: 'اتصال به این سرور',
     addConfig: 'افزودن کانفیگ', addConfigSub: 'VLESS · VMess · Trojan · Shadowsocks · Hysteria2 · TUIC · WireGuard',
     foundInClipboard: 'در کلیپ‌بورد پیدا شد', valid: 'معتبر', nConfigs: '{n} کانفیگ', subLinkFound: 'لینک اشتراک',
@@ -50,6 +55,11 @@
     pingAll: 'Ping all', stop: 'Stop', add: 'Add', searchPh: 'Search country or config', all: 'All', favorites: 'Favorites', myConfigs: 'My configs',
     testing: 'Testing…', noResponse: 'No response', unsupported: 'Unsupported', sortByPing: 'Sort by ping', nothingFound: 'Nothing found',
     emptyListTitle: 'No configs added yet', emptyListSub: 'Add a config link, a QR code or your subscription link',
+    fNoise: 'Anti-filter noise (Xray only)',
+    chainAdd: 'Chain through another server', chainEdit: 'Change chain', chainTitle: 'Two-server chain', chainHelp: 'Traffic first goes through the server you pick here, then leaves from “{n}”. The final IP is that of “{n}”. Speed is limited by the slower server.', chainNone: 'No chain (connect directly)', chainSet: 'Chain set', chainRemoved: 'Chain removed', viaTag: 'via {n}', viaGone: 'first server of the chain was deleted',
+    eCHAIN_UNSUPPORTED: 'These two configs cannot be chained: no core supports both.', eCHAIN_MISSING: 'The first server of this chain was deleted. Use “Change chain” in the config menu.',
+    warpTitle: 'Free Cloudflare WARP', warpSub: 'Create a free config, no server needed', warpHelp: 'A WARP config is created, then several Cloudflare addresses are tried on your network to find one that answers. This takes about half a minute.', warpTos: 'By creating it you accept Cloudflare’s terms of use.', warpTosLink: 'Read the terms', warpGo: 'Accept and create', warpRegister: 'Registering with Cloudflare…', warpScan: 'Testing address {a} of {b}…', warpOk: 'WARP config is ready', warpFail: 'Could not register with Cloudflare', warpFailD: 'Connect with another config and try again.', warpNoAnswer: 'WARP was created but does not answer on this network', warpNoAnswerD: 'Use “Chain through another server” in its menu to run it inside a working server.',
+    sConns: 'Live connections', sConnsD: 'Which sites use the VPN and which go direct', connsEmpty: 'No connections seen yet', connsOff: 'Connect to see connections', route_proxy: 'VPN', route_direct: 'Direct', route_block: 'Blocked',
     testPing: 'Test ping', edit: 'Edit', shareQr: 'Share as QR', copyLink: 'Copy link', addFav: 'Add to favorites', removeFav: 'Remove from favorites', delete: 'Delete', connectThis: 'Connect to this server',
     addConfig: 'Add config', addConfigSub: 'VLESS · VMess · Trojan · Shadowsocks · Hysteria2 · TUIC · WireGuard',
     foundInClipboard: 'Found in clipboard', valid: 'Valid', nConfigs: '{n} configs', subLinkFound: 'Subscription link',
@@ -86,7 +96,7 @@
     get lang() { return lang; },
     t(key, vars) {
       let s = dict[lang][key]; if (s === undefined) s = en[key]; if (s === undefined) return key;
-      if (vars) for (const k of Object.keys(vars)) s = s.replace('{' + k + '}', vars[k]);
+      if (vars) for (const k of Object.keys(vars)) s = s.split('{' + k + '}').join(vars[k]);
       return s;
     },
     num(v) { const s = String(v); return lang === 'fa' ? s.replace(/\d/g, (d) => FA_DIGITS[d]) : s; },

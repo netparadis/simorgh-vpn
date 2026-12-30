@@ -196,6 +196,11 @@ html[data-theme='dark'] .seg button.active { background: var(--surface-3); }
 .search input::placeholder { color: var(--muted); }
 .chips { display: flex; gap: 8px; padding: 0 16px 12px; overflow-x: auto; flex: none; scrollbar-width: none; }
 .chips::-webkit-scrollbar { display: none; }
+/* faded edges show that there is more to scroll to */
+.chips.more-l { -webkit-mask-image: linear-gradient(to right, transparent, #000 44px); }
+.chips.more-r { -webkit-mask-image: linear-gradient(to left, transparent, #000 44px); }
+.chips.more-l.more-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 44px, #000 calc(100% - 44px), transparent); }
+.chips.drag { cursor: grabbing; } .chips.drag .chip { pointer-events: none; }
 .list { border-radius: 22px; background: var(--surface); border: 1px solid var(--line); overflow: hidden; }
 .row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; position: relative; cursor: pointer; transition: background .18s; min-height: 68px; }
 .row + .row { border-top: 1px solid var(--line); }
@@ -238,8 +243,8 @@ html[data-theme='light'] .bars.l4 i, html[data-theme='light'] .bars.l3 i:nth-chi
 .menu button .ic { width: 18px; height: 18px; color: var(--text-2); }
 .menu button.danger, .menu button.danger .ic { color: var(--red-text); }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 8px; }
-.scrim { position: absolute; inset: 0; background: var(--scrim); z-index: 40; opacity: 0; transition: opacity .25s; display: flex; align-items: flex-end; justify-content: center; }
-.scrim.open { opacity: 1; }
+.scrim { position: absolute; inset: 0; background: var(--scrim); z-index: 40; opacity: 0; transition: opacity .25s; display: flex; align-items: flex-end; justify-content: center; pointer-events: none; }
+.scrim.open { opacity: 1; pointer-events: auto; }
 .scrim.center { align-items: center; padding: 20px; }
 .sheet { width: 100%; max-height: 88%; background: var(--surface); border-radius: var(--r-xl) var(--r-xl) 0 0; padding: 22px 18px 20px; transform: translateY(100%); transition: transform .34s var(--ease); overflow-y: auto; position: relative; border-top: 1px solid var(--line-2); }
 .scrim.open .sheet { transform: none; }
@@ -472,3 +477,13 @@ html.android ::-webkit-scrollbar { width: 0; height: 0; }
 .sp-mbps { direction: ltr; color: var(--text-2); font-size: 13px; margin-top: 6px; }
 .sp-bar { height: 6px; border-radius: 6px; background: var(--surface-3); margin: 18px 4px 10px; overflow: hidden; direction: ltr; } .sp-bar i { display: block; height: 100%; width: 0; border-radius: 6px; background: linear-gradient(90deg, var(--primary), var(--green)); transition: width .25s linear; }
 .sp-state { font-size: 12.5px; color: var(--muted); min-height: 20px; }
+
+/* two-server chain picker, live connections */
+.row-sub .via { color: var(--primary); display: inline-flex; align-items: center; gap: 4px; min-width: 0; } .row-sub .via .ic { width: 12px; height: 12px; flex: none; }
+.pick-list { overflow-y: auto; margin: 8px -6px 0; max-height: 46vh; } .pick-list .opt { padding: 9px 8px; } .pick-list .opt.on { background: var(--primary-soft); } .pick-list .opt small { direction: ltr; display: block; text-align: start; }
+[dir='rtl'] .pick-list .opt small { text-align: right; }
+.pick-list .opt b, .pick-list .opt small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conn { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-bottom: 1px solid var(--line); } .conn:last-child { border-bottom: 0; }
+.conn .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line-2); flex: none; } .conn .dot.on { background: var(--green-2); }
+.conn-main { flex: 1; min-width: 0; } .conn-main b { display: block; direction: ltr; text-align: start; font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } [dir='rtl'] .conn-main b { text-align: end; }
+.conn-main small { color: var(--muted); font-size: 11.5px; display: flex; gap: 8px; flex-wrap: wrap; } .conn .badge { height: 22px; font-size: 11px; flex: none; }

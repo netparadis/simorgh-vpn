@@ -15,9 +15,9 @@ object Settings {
         "tunStack" to "mixed", "tunMtu" to 9000, "strictRoute" to true,
         "logLevel" to "warning",
         "autoConnect" to false, "autoStart" to false, "minimizeToTray" to true, "autoReconnect" to true, "autoFailover" to true,
-        "pingMode" to "real", "testUrl" to "http://www.gstatic.com/generate_204", "subAutoUpdateHours" to 12, "autoPingOnOpen" to false
+        "pingMode" to "real", "testUrl" to "http://www.gstatic.com/generate_204", "subAutoUpdateHours" to 12, "autoPingOnOpen" to false, "connNames" to false
     )
 
     /** Settings whose change needs a reconnect to take effect. */
-    val LIVE = setOf("core", "splitMode", "splitApps", "bypassIran", "bypassLan", "blockAds", "blockQuic", "directDomains", "proxyDomains", "blockDomains", "remoteDns", "directDns", "ipv6", "sniffing", "fragment", "fragmentLength", "fragmentDelay", "mux", "fingerprint", "allowInsecure", "logLevel")
+    val LIVE = setOf("core", "splitMode", "splitApps", "bypassIran", "bypassLan", "blockAds", "blockQuic", "directDomains", "proxyDomains", "blockDomains", "remoteDns", "directDns", "ipv6", "sniffing", "fragment", "fragmentLength", "fragmentDelay", "mux", "fingerprint", "allowInsecure", "logLevel", "connNames")
 }

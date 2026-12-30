@@ -300,7 +300,7 @@ function parseWireguard(link) {
   if (!u.host) throw new Error('missing host');
   const q = u.query;
   const reserved = list(q.reserved).map((x) => parseInt(x, 10)).filter((x) => Number.isInteger(x));
-  return {
+  const p = {
     id: newId(), protocol: 'wireguard', name: u.fragment || `${u.host}:${u.port}`,
     address: u.host, port: toPort(u.port, 51820),
     wg: {
@@ -310,6 +310,9 @@ function parseWireguard(link) {
     },
     transport: { type: 'udp' }, tls: { type: 'none' },
   };
+  // random packets before the handshake, so it is not recognised as WireGuard (used for WARP)
+  if (truthy(q.noise)) p.wg.noise = true;
+  return p;
 }
 
 function parseCustomJson(text, name) {
@@ -384,6 +387,7 @@ function parseMany(text) {
     try {
       let j;
       try { j = JSON.parse(t); } catch { j = JSON.parse(stripJsonComments(t)); }
+      if (j && Array.isArray(j.proxies)) return require('./clash').toProfiles(j.proxies);
       const arr = Array.isArray(j) ? j : [j];
       for (const item of arr) {
         try { const p = parseCustomJson(JSON.stringify(item)); p.raw = JSON.stringify(item); profiles.push(p); } catch (e) { errors.push({ line: '(json)', error: e.message }); }
@@ -393,6 +397,10 @@ function parseMany(text) {
       errors.push({ line: '(json)', error: 'invalid JSON: ' + e.message });
       return { profiles, errors };
     }
+  }
+  // a Clash / mihomo YAML config: take the servers from its "proxies" list
+  if (/^proxies[ \t]*:/m.test(t)) {
+    try { return require('./clash').parseClash(t); } catch (e) { errors.push({ line: '(clash)', error: e.message }); return { profiles, errors }; }
   }
   // links may be embedded in other text; each one runs up to the next link or the end of its line
   const START = /(?:^|[\s"'<>(\[,;])((?:vless|vmess|trojan|ss|hysteria2|hy2|tuic|socks5?|wireguard|wg):\/\/)/gi;

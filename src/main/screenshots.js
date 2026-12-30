@@ -125,6 +125,7 @@ async function run({ usage, win, engine, store, dir, pushData, app }) {
       const hooks = global.__paradis; const store = require('./store'); const b = hooks.backupData();
       const same = hooks.restoreBackup(JSON.parse(JSON.stringify(b)));
       const and = hooks.restoreBackup({ app: 'paradis', format: 1, platform: 'android', settings: { mode: 'vpn', blockAds: true }, subs: [{ id: 's9', url: 'https://sub.example.com/x', name: 'From phone' }], profiles: [{ raw: 'trojan://pw@backup.example.com:443?sni=backup.example.com#Backup%20One', favorite: true, sub: '' }, { raw: 'ss://YWVzLTI1Ni1nY206cHc@s.example.com:8388#In%20Sub', sub: 's9' }] });
+      await wait(400);
       const st = await js('({ mode: window.__ui.state.data.settings.mode, ads: window.__ui.state.data.settings.blockAds, one: window.__ui.state.data.profiles.filter((p) => p.name === "Backup One" && p.favorite).length, inSub: window.__ui.state.data.profiles.filter((p) => p.name === "In Sub" && p.subId).length, subs: window.__ui.state.data.subs.filter((x) => x.name === "From phone" && x.count === 1).length })');
       checks.backupRoundTrip = same.ok && same.added === 0 && same.subs === 0 && and.ok && and.added === 2 && and.subs === 1 && st.mode !== 'vpn' && st.ads === true && st.one === 1 && st.inSub === 1 && st.subs === 1 && hooks.restoreBackup({ app: 'other' }).ok === false;
       if (!checks.backupRoundTrip) console.log('backup', JSON.stringify({ same, and, st }));
@@ -144,6 +145,40 @@ async function run({ usage, win, engine, store, dir, pushData, app }) {
     await shot('19-server-not-responding');
     checks.healthNotice = await js("!!document.querySelector('.ks-banner.net')");
     await js("window.__ui.onStatus(Object.assign({}, window.__ui.state.status, { health: '' }))"); await wait(300);
+    // real mouse input: a click must survive a list refresh in the middle, and the filter row must scroll
+    {
+      await js("document.querySelector('.scrim') && document.querySelector('.scrim').dispatchEvent(new MouseEvent('mousedown',{bubbles:true}))"); await wait(500);
+      for (const n of ['Subscription', '@FPVPNbot', 'Another subscription']) store.data.subs.push({ id: 'x' + n, name: n, url: 'https://example.com/' + n, updatedAt: Date.now(), count: 0, info: null });
+      const wc = win.webContents; const at = (sel, i) => js(`(()=>{const r=document.querySelectorAll(${JSON.stringify(sel)})[${i || 0}].getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
+      const click = async (pos, mid, n = 1) => { wc.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: n, ...pos }); await wait(50); if (mid) mid(); await wait(60); wc.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: n, ...pos }); await wait(500); };
+      store.settings.language = 'fa'; pushData(); await wait(500);
+      await js("window.__ui.state.filter='all'; window.__ui.state.query=''; window.__ui.go('locations')"); await wait(600);
+      const target = await js("document.querySelectorAll('.row')[3].dataset.id"); store.data.selectedId = store.data.profiles[0].id; pushData(); await wait(400);
+      await click(await at('.row .row-main', 3), () => { store.data.profiles[5].favorite = !store.data.profiles[5].favorite; pushData(); });
+      checks.clickSurvivesRefresh = store.data.selectedId === target;
+      const box = await at('#chips'); const vis = "(()=>{const c=document.querySelector('#chips').getBoundingClientRect();const l=[...document.querySelectorAll('#chips .chip')].pop().getBoundingClientRect();return l.left>=c.left-1&&l.right<=c.right+1})()";
+      const before = await js(vis);
+      for (let i = 0; i < 6; i++) { wc.sendInputEvent({ type: 'mouseWheel', x: box.x, y: box.y, deltaX: 0, deltaY: -120 }); await wait(80); }
+      await wait(300); checks.chipsWheel = !before && await js(vis); await shot('22-chips-scrolled');
+      await js("document.querySelector('#chips').scrollLeft = 0"); await wait(200);
+      wc.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, x: 120, y: box.y }); for (let x = 140; x <= 480; x += 20) { wc.sendInputEvent({ type: 'mouseMove', x, y: box.y, modifiers: ['leftButtonDown'] }); await wait(10); } wc.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, x: 480, y: box.y }); await wait(300);
+      checks.chipsDrag = (await js("document.querySelector('#chips').scrollLeft")) < -200 && (await js('window.__ui.state.filter')) === 'all';
+      await click(await js("(()=>{const r=[...document.querySelectorAll('#chips .chip')].pop().getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()"));
+      checks.chipsClick = (await js('window.__ui.state.filter')) === 'mine' && await js(vis);
+      await js("window.__ui.state.filter='all'; window.__ui.go('locations')"); await wait(400);
+      // chain: menu -> picker -> stored, shown in the list, removable
+      await click(await at('.row [data-act=row-menu]', 1)); await click(await at('.menu [data-k=v]')); await wait(400); await shot('23-chain-picker');
+      const pickId = await js("document.querySelectorAll('.pick-list .opt')[1].dataset.v"); await click(await at('.pick-list .opt', 1)); await wait(400);
+      const chained = store.data.profiles.find((p) => p.via); checks.chainSet = !!chained && chained.via === pickId && await js("!!document.querySelector('.row .via')"); await shot('24-chain-in-list');
+      const hooks = global.__paradis; const bk = hooks.backupData(); checks.chainBackup = bk.profiles.filter((p) => p.via).length === 1;
+      await js(`window.api.invoke('profiles:via', ${JSON.stringify(chained ? chained.id : '')}, '')`); checks.chainRemoved = !store.data.profiles.some((p) => p.via);
+      await js("document.querySelector('[data-act=add]').click()"); await wait(700); await js("document.querySelector('[data-act=add-warp]').click()"); await wait(600); await shot('25-warp');
+      checks.warpDialog = await js("!!document.querySelector('.dialog [data-x=go]')"); await js("document.querySelector('.dialog [data-x=close]').click()"); await wait(500);
+      const now = Date.now(); for (const [h, port, route, n] of [['www.aparat.com', 443, 'direct', 4], ['ads.example.com', 443, 'block', 2], ['www.youtube.com', 443, 'proxy', 9], ['web.telegram.org', 443, 'proxy', 1]]) for (let i = 0; i < n; i++) engine.conns.access(`x accepted tcp:${h}:${port} [mixed-in -> ${route}]`, false, now);
+      await js("window.__ui.go('settings'); window.__ui.openSub('conns')"); await wait(900); await shot('26-connections');
+      checks.connections = (await js("document.querySelectorAll('.conn').length")) === 4; engine.conns.reset();
+      await js("window.__ui.go('home')"); await wait(300);
+    }
     const errs = await js('window.__errors || []');
     const failed = Object.keys(checks).filter((k) => !checks[k]);
     console.log('clipboard checks', JSON.stringify(checks));

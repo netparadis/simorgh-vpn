@@ -61,8 +61,8 @@ object Cores {
         for (c in children) copyAssetDir(ctx, "$assetPath/$c", File(target, c))
     }
 
-    /** Starts a core with the given JSON config. Output goes to [Logs] under the source name [tag]. */
-    fun start(ctx: Context, tag: String, core: String, config: String): Process {
+    /** Starts a core with the given JSON config. [onLine] sees every line first and decides whether it is kept. Output goes to [Logs] under the source name [tag]. */
+    fun start(ctx: Context, tag: String, core: String, config: String, onLine: ((String) -> Boolean)? = null): Process {
         stop(tag)
         awaitAssets()
         val run = runDir(ctx)
@@ -77,7 +77,7 @@ object Cores {
         running[tag] = p
         Thread {
             try {
-                p.inputStream.bufferedReader().forEachLine { Logs.add(tag, it) }
+                p.inputStream.bufferedReader().forEachLine { if (onLine == null || onLine(it)) Logs.add(tag, it) }
             } catch (_: Exception) {
             }
         }.apply { isDaemon = true }.start()

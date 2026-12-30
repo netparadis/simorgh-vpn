@@ -9,11 +9,14 @@ object SingboxConfig {
      * @param ruleSetDir directory with the .srs rule-sets; [haveSet] tells which of them exist
      * @param noAutoDetect an unprivileged Android process may not open netlink sockets, so sing-box must not watch interfaces
      */
-    class Options(val mixedPort: Int, val ruleSetDir: String = "", val haveSet: (String) -> Boolean = { false }, val serverDomains: List<String> = emptyList(), val listen: String = "127.0.0.1", val noAutoDetect: Boolean = true)
+    class Options(val mixedPort: Int, val ruleSetDir: String = "", val haveSet: (String) -> Boolean = { false }, val serverDomains: List<String> = emptyList(), val listen: String = "127.0.0.1", val noAutoDetect: Boolean = true,
+        /** the first server of a chain */ val front: JObj? = null,
+        /** port and password of the local interface that lists open connections (0 = off) */ val apiPort: Int = 0, val apiSecret: String = "")
 
     fun supports(p: JObj): Boolean {
         if (p.s("protocol") == "custom") return p.s("customCore") == "singbox"
         if (p.s("protocol") !in PROTOCOLS) return false
+        if (p.o("wg")?.b("noise") == true) return false
         val t = p.o("transport") ?: jobj("type" to "tcp")
         val type = t.s("type").ifEmpty { "tcp" }
         if (type !in TRANSPORTS) return false
@@ -116,6 +119,13 @@ object SingboxConfig {
         ))
     }
 
+    /** Adds a server; with [front], it is dialled through that other server (a two-hop chain). */
+    private fun addServer(outbounds: JArr, endpoints: JArr, p: JObj, s: JObj, tag: String, front: JObj?, frontTag: String) {
+        fun put(x: JObj, tg: String, st: JObj): JObj = if (x.s("protocol") == "wireguard") wireguardEndpoint(x, tg).also { endpoints.add(it) } else buildOutbound(x, st, tg).also { outbounds.add(it) }
+        val main = put(if (front != null) CoreSelect.inner(p) else p, tag, if (front != null) JObj(s).also { it["fragment"] = false } else s)
+        if (front != null) { put(front, frontTag, s); main["detour"] = frontTag }
+    }
+
     private fun matchers(entries: Any?): JObj? {
         val m = jobj("domain" to JArr(), "domain_suffix" to JArr(), "domain_keyword" to JArr(), "domain_regex" to JArr(), "ip_cidr" to JArr())
         for (e in Rules.splitEntries(entries)) {
@@ -181,8 +191,7 @@ object SingboxConfig {
                 outbounds.addAll(obs.filter { it.s("tag") != "direct" })
                 custom.a("endpoints")?.let { cfg["endpoints"] = it }
             }
-            "wireguard" -> cfg["endpoints"] = jarr(wireguardEndpoint(profile, "proxy"))
-            else -> outbounds.add(buildOutbound(profile, s, "proxy"))
+            else -> { val eps = JArr(); addServer(outbounds, eps, profile, s, "proxy", o.front, "front"); if (eps.isNotEmpty()) cfg["endpoints"] = eps }
         }
         outbounds.add(jobj("type" to "direct", "tag" to "direct"))
 
@@ -230,6 +239,7 @@ object SingboxConfig {
         route["auto_detect_interface"] = !o.noAutoDetect
         route["default_domain_resolver"] = "dns-direct"
         cfg["route"] = route
+        if (o.apiPort != 0) cfg["experimental"] = jobj("clash_api" to jobj("external_controller" to "127.0.0.1:${o.apiPort}", "secret" to o.apiSecret))
         return cfg
     }
 
@@ -244,8 +254,7 @@ object SingboxConfig {
             val p = item.profile
             when (p.s("protocol")) {
                 "custom" -> outbounds.add((deepCopy(p.o("custom")!!.a("outbounds")!![0]) as JObj).also { it["tag"] = tag })
-                "wireguard" -> endpoints.add(wireguardEndpoint(p, tag))
-                else -> outbounds.add(buildOutbound(p, s, tag))
+                else -> addServer(outbounds, endpoints, p, s, tag, item.front, "f${item.port}")
             }
             inbounds.add(jobj("type" to "mixed", "tag" to "i${item.port}", "listen" to "127.0.0.1", "listen_port" to item.port))
             rules.add(jobj("inbound" to jarr("i${item.port}"), "outbound" to tag))

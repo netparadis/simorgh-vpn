@@ -23,10 +23,15 @@ async function fetchSubscription(url, proxyPort) {
   let lastErr = null;
   for (const port of attempts) {
     try {
-      const r = await nu.request(url, { proxyPort: port, timeout: 20000, headers });
+      let r = await nu.request(url, { proxyPort: port, timeout: 20000, headers });
       if (r.status !== 200) { lastErr = new Error('HTTP ' + r.status); continue; }
       const text = r.body.toString('utf8');
-      const { profiles, errors } = parseMany(text);
+      let { profiles, errors } = parseMany(text);
+      // some panels only answer Clash clients
+      if (!profiles.length) {
+        const c = await nu.request(url, { proxyPort: port, timeout: 20000, headers: Object.assign({}, headers, { 'User-Agent': 'clash.meta' }) }).catch(() => null);
+        if (c && c.status === 200) { const m = parseMany(c.body.toString('utf8')); if (m.profiles.length) { r = c; profiles = m.profiles; errors = m.errors; } }
+      }
       const interval = parseInt(r.headers['profile-update-interval'], 10);
       return {
         profiles, errors,

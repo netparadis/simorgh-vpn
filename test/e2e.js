@@ -34,7 +34,7 @@ function cleanup() { for (const c of children) { try { c.kill(); } catch { /* go
 async function main() {
   const [T, TLSP, A, B, C, D, E, F, G, H, I, J, HY, TU, SBT] = await nu.getFreePorts(15);
   // --- target web server
-  const target = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('simorgh-ok ' + req.url); });
+  const target = http.createServer((req, res) => { if (req.url.includes('slow')) { setTimeout(() => res.end('x'), 4000); return; } res.writeHead(200, { 'content-type': 'text/plain' }); res.end('simorgh-ok ' + req.url); });
   await new Promise((r) => target.listen(T, '127.0.0.1', r));
   const targetUrl = `http://127.0.0.1:${T}/hello`;
 
@@ -151,6 +151,54 @@ async function main() {
   for (const p of profiles) {
     if (results[p.id] > 0) { pass++; console.log(`  ok   delay ${p.name} ${results[p.id]}ms`); } else { fail++; console.log(`  FAIL delay ${p.name} -> ${results[p.id]}`); }
   }
+  // --- two-server chains: every request must really pass through the first server
+  const byName = (n) => profiles.find((p) => p.name === n);
+  const fronts = [['ws', 'DE', ['xray', 'singbox']], ['DE', 'ws', ['xray', 'singbox']], ['xhttp', 'ws', ['xray']], ['ws', 'xhttp', ['xray']], ['hy2', 'ws', ['singbox']], ['ws', 'hy2', ['singbox']], ['vm', 'ss', ['xray', 'singbox']], ['tuic', 'DE', ['singbox']]];
+  if (!process.env.E2E_ONLY) {
+    const [WGP] = await nu.getFreePorts(1); const warp = require('../src/main/warp'); const sk = warp.newKeys(); const cl = warp.newKeys();
+    // a WireGuard server that forwards everything to the test web server
+    fs.writeFileSync(path.join(tmp, 'server-wg.json'), JSON.stringify({ log: { level: 'info' }, endpoints: [{ type: 'wireguard', tag: 'wg', address: ['10.9.0.1/32'], private_key: sk.privateKey, listen_port: WGP, peers: [{ public_key: cl.publicKey, allowed_ips: ['10.9.0.2/32'] }] }], outbounds: [{ type: 'direct', tag: 'd' }], route: { final: 'd', rules: [{ action: 'route-options', override_address: '127.0.0.1', override_port: T }] } }));
+    const wgs = spawn(exe('sing-box'), ['run', '-c', path.join(tmp, 'server-wg.json'), '-D', tmp]); await nu.sleep(1500);
+    const wg = warp.profileFor({ privateKey: cl.privateKey, peerKey: sk.publicKey, v4: '10.9.0.2', v6: '', reserved: [] }, '127.0.0.1', WGP); wg.name = 'wg-noise'; profiles.push(wg);
+    const plainWg = Object.assign({}, wg, { id: 'pw', name: 'wg', wg: Object.assign({}, wg.wg, { noise: false }) }); profiles.push(plainWg);
+    // (sing-box binds WireGuard to the real network card, so it cannot reach this loopback server directly)
+    fronts.push(['wg-noise', null, ['xray']], ['wg', null, ['xray']], ['wg-noise', 'ws', ['xray', 'singbox']]);
+    for (const [name, via, cores] of fronts) for (const core of cores) {
+      settings.core = core; const p = byName(name); const front = via ? byName(via) : null; const label = `chain ${via || '-'} > ${name} [${core}]`;
+      try {
+        const st = await engine.connect(p, { front }); assert.strictEqual(st.core, core);
+        const url = name.startsWith('wg') ? 'http://10.99.0.1/hello' : targetUrl;
+        let r = null; let err = null; for (let i = 0; i < 3 && !r; i++) { try { r = await nu.request(url, { proxyPort: st.port, timeout: 8000 }); } catch (e) { err = e; await nu.sleep(400); } }
+        if (!r) throw err; assert.ok(r.body.toString().startsWith('simorgh-ok'), 'body: ' + r.body.toString().slice(0, 80));
+        if (front) {
+          // cut the first server's address: nothing may get through any more
+          await engine.disconnect(); const st2 = await engine.connect(p, { front: Object.assign({}, front, { port: 9 }) });
+          const leaked = await nu.request(url, { proxyPort: st2.port, timeout: 2500 }).then((x) => x.status === 200, () => false); assert.ok(!leaked, 'went around the first server');
+        }
+        console.log('  ok   ' + label); pass++;
+      } catch (e) { fail++; console.log('  FAIL ' + label + ' -> ' + (e.detail || e.message)); console.log(engine.logs.slice(-8).map((l) => '       ' + l.text).join('\n') + '\n' + wgs.buf.split('\n').slice(-4).join('\n')); } finally { await engine.disconnect(); }
+    }
+    settings.core = 'auto';
+    // noise: the first packets on the wire are random ones, not a 148-byte WireGuard handshake
+    const dgram = require('dgram'); const sock = dgram.createSocket('udp4'); const sizes = []; sock.on('message', (b) => sizes.push([b.length, b[0]])); await new Promise((r) => sock.bind(0, '127.0.0.1', r));
+    const stN = await engine.connect(Object.assign({}, wg, { port: sock.address().port })); await nu.request('http://10.99.0.1/', { proxyPort: stN.port, timeout: 1500 }).catch(() => {}); await engine.disconnect(); sock.close();
+    if (sizes.length >= 3 && sizes[0][0] < 100 && sizes.some((x) => x[0] === 148 && x[1] === 1)) { pass++; console.log('  ok   WireGuard noise ' + JSON.stringify(sizes.slice(0, 4))); } else { fail++; console.log('  FAIL noise ' + JSON.stringify(sizes)); }
+    // latency test of chained configs goes through both servers, and a deleted first server is a failure
+    const chained = [Object.assign({}, byName('ws'), { id: 'c1', via: byName('DE').id }), Object.assign({}, byName('ws'), { id: 'c2', via: 'gone' }), Object.assign({}, byName('hy2'), { id: 'c3', via: byName('ws').id })];
+    const cr = {}; await testProfiles(Object.assign({ find: (id) => profiles.find((x) => x.id === id) }, ctx), chained, settings, (id, ms) => { cr[id] = ms; });
+    if (cr.c1 > 0 && cr.c2 === -1 && cr.c3 > 0) { pass++; console.log('  ok   delay of chains ' + JSON.stringify(cr)); } else { fail++; console.log('  FAIL delay of chains', cr); }
+  }
+  // --- live connection list (both cores)
+  for (const core of ['xray', 'singbox']) {
+    settings.core = core; settings.directDomains = ['full:localhost'];
+    const st = await engine.connect(profiles[1]); const slow = http.get({ host: '127.0.0.1', port: st.port, path: `http://localhost:${T}/slow`, agent: false }, (r) => r.resume()); slow.on('error', () => {});
+    const slow2 = http.get({ host: '127.0.0.1', port: st.port, path: `http://127.0.0.1:${T}/slow`, agent: false }, (r) => r.resume()); slow2.on('error', () => {});
+    await nu.sleep(700); const c = await engine.connections(); const a = c.rows.find((x) => x.host === 'localhost' && x.port === T); const b = c.rows.find((x) => x.host === '127.0.0.1' && x.port === T);
+    if (a && a.route === 'direct' && b && b.route === 'proxy' && (core === 'xray' || b.live === 1)) { pass++; console.log(`  ok   connection list [${core}] ${c.rows.length} rows`); } else { fail++; console.log(`  FAIL connection list [${core}] ` + JSON.stringify(c) + engine.logs.slice(-6).map((l) => l.text).join('\n')); }
+    slow.destroy(); slow2.destroy(); await engine.disconnect(); settings.directDomains = [];
+  }
+  settings.core = 'auto';
+
   settings.pingMode = 'tcp';
   const r2 = {};
   await testProfiles(ctx, profiles.slice(0, 3), settings, (id, ms) => { r2[id] = ms; });

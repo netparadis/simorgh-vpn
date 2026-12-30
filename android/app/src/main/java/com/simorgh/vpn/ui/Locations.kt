@@ -183,7 +183,7 @@ private fun BestRow(count: Int, running: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun FilterChip(text: String, on: Boolean, onClick: () -> Unit) {
+fun FilterChip(text: String, on: Boolean, onClick: () -> Unit) {
     Box(Modifier.height(34.dp).clip(CircleShape).background(if (on) pal.primarySoft else pal.surface).border(1.dp, if (on) pal.primary.copy(alpha = 0.5f) else pal.line, CircleShape).clickable(onClick = onClick).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
         Txt(text, size = 12.5.sp, color = if (on) pal.primary else pal.text2, weight = FontWeight.Medium, maxLines = 1)
     }
@@ -209,7 +209,7 @@ private fun ProfileRow(p: ProfileView, selected: Boolean, connected: Boolean, on
                 if (p.favorite) { Spacer(Modifier.width(6.dp)); Ic(R.drawable.ic_l_star, pal.amber, 13.dp) }
             }
             val country = if (p.country != null) Geo.displayName(p.country, lang) else ""
-            Txt(listOf(country, p.desc).filter { it.isNotEmpty() }.joinToString(" · "), size = 11.5.sp, color = if (p.supported) pal.muted else pal.redText, maxLines = 1)
+            Txt(listOf(country, p.desc, if (p.via == null) "" else if (p.viaName != null) Strings.get("via_tag", lang).replace("{n}", Fmt.isolate(p.viaName)) else Strings.get("via_gone", lang)).filter { it.isNotEmpty() }.joinToString(" · "), size = 11.5.sp, color = if (p.supported) pal.muted else pal.redText, maxLines = 1)
         }
         Spacer(Modifier.width(8.dp))
         if (!p.supported) Chip(tr("unsupported"), pal.muted, pal.surface3) else PingBadge(App.pings[p.id], App.pinging.contains(p.id))
@@ -225,6 +225,7 @@ private fun ProfileSheet(p: ProfileView, onClose: () -> Unit) {
     when (mode) {
         "edit" -> { EditSheet(p, onClose); return }
         "qr" -> { QrSheet(p, onClose); return }
+        "chain" -> { ChainSheet(p, onClose); return }
     }
     Sheet(p.name, onClose) {
         Txt("${p.address}:${p.port}", size = 12.sp, color = pal.muted, maxLines = 1, ltr = true, mono = true, modifier = Modifier.fillMaxWidth())
@@ -238,6 +239,7 @@ private fun ProfileSheet(p: ProfileView, onClose: () -> Unit) {
         SheetAction(R.drawable.ic_l_activity, tr("test_latency")) { App.ping(listOf(p.id)); onClose() }
         SheetAction(R.drawable.ic_l_star, tr(if (p.favorite) "unfavorite" else "favorite")) { App.favorite(p.id, !p.favorite); onClose() }
         SheetAction(R.drawable.ic_l_pencil, tr("edit")) { if (p.protocol == "custom") Ui.profileSheetMode = "edit" else { onClose(); Ui.editId = p.id; Nav.open("edit") } }
+        if (p.protocol != "custom") SheetAction(R.drawable.ic_l_link, tr(if (p.via != null) "chain_edit" else "chain_add"), sub = tr("chain_add_sub")) { Ui.profileSheetMode = "chain" }
         SheetAction(R.drawable.ic_l_copy, tr("copy_link")) { App.copy(App.links(listOf(p.id))); Toasts.show(Strings.get("copied", lang), "ok"); onClose() }
         SheetAction(R.drawable.ic_l_qr_code, tr("show_qr")) { Ui.profileSheetMode = "qr" }
         SheetAction(R.drawable.ic_l_share_2, tr("share")) { Ui.share?.invoke(p.name, App.links(listOf(p.id))); onClose() }
@@ -359,6 +361,7 @@ fun AddSheet(onClose: () -> Unit) {
                 if (error.isNotEmpty()) Txt(error, size = 12.sp, color = pal.redText, modifier = Modifier.padding(bottom = 6.dp))
                 SheetAction(R.drawable.ic_l_clipboard_paste, tr("add_clipboard"), sub = tr("add_clipboard_sub")) { doImport(App.clipboardText()) }
                 SheetAction(R.drawable.ic_l_scan_line, tr("add_qr"), sub = tr("add_qr_sub")) { onClose(); Ui.scanQr?.invoke() }
+                SheetAction(R.drawable.ic_l_zap, tr("warp_title"), sub = tr("warp_sub")) { onClose(); Ui.warpSheet = true }
                 SheetAction(R.drawable.ic_l_keyboard, tr("add_manual"), sub = tr("add_manual_sub")) { mode = "manual"; error = "" }
                 SheetAction(R.drawable.ic_l_link, tr("add_sub"), sub = tr("add_sub_sub")) { mode = "sub"; error = "" }
             }

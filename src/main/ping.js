@@ -34,9 +34,12 @@ async function measure(port, url, timeout) {
   } catch { return -1; }
 }
 
+/** The first server of a chained config (undefined when there is none, null when it no longer exists). */
+function frontOf(ctx, p) { return p.via ? (ctx.find ? ctx.find(p.via) || null : null) : undefined; }
+
 async function realChunk(ctx, kind, chunk, s, onResult, signal) {
-  const ports = await nu.getFreePorts(chunk.length * 2);
-  const items = chunk.map((p, i) => ({ profile: p, port: ports[i * 2], relayPort: ports[i * 2 + 1] }));
+  const ports = await nu.getFreePorts(chunk.length * 3);
+  const items = chunk.map((p, i) => ({ profile: p, front: frontOf(ctx, p), port: ports[i * 3], relayPort: ports[i * 3 + 1], relayPort2: ports[i * 3 + 2] }));
   const cfg = kind === 'xray' ? genX.buildXrayBatch(items, s) : genS.buildSingboxBatch(items, s);
   const file = path.join(ctx.runDir, `test-${kind}-${process.pid}-${ports[0]}.json`);
   fs.mkdirSync(ctx.runDir, { recursive: true });
@@ -75,7 +78,7 @@ async function realChunk(ctx, kind, chunk, s, onResult, signal) {
 }
 
 /**
- * @param ctx { coresDir, runDir }
+ * @param ctx { coresDir, runDir, find(id) }
  * @param profiles list
  * @param s settings
  * @param onResult (id, ms) ms=-1 on failure
@@ -85,10 +88,11 @@ async function testProfiles(ctx, profiles, s, onResult, signal) {
   const tcp = []; const groups = { xray: [], singbox: [] };
   for (const p of profiles) {
     let core = null;
-    try { core = resolveCore(p, Object.assign({}, s, { core: 'auto' })).core; } catch { onResult(p.id, -2); continue; }
+    const front = frontOf(ctx, p); if (front === null) { onResult(p.id, -1); continue; }
+    try { core = resolveCore(p, Object.assign({}, s, { core: 'auto' }), front).core; } catch { onResult(p.id, -2); continue; }
     const exe = path.join(ctx.coresDir, (core === 'xray' ? 'xray' : 'sing-box') + (isWin ? '.exe' : ''));
     const coreOk = fs.existsSync(exe);
-    if ((mode === 'tcp' && !UDP_ONLY.includes(p.protocol) && p.protocol !== 'custom') || !coreOk) {
+    if ((mode === 'tcp' && !front && !UDP_ONLY.includes(p.protocol) && p.protocol !== 'custom') || !coreOk) {
       if (UDP_ONLY.includes(p.protocol) || !p.address) onResult(p.id, -1); else tcp.push(p);
     } else groups[core].push(p);
   }

@@ -57,7 +57,7 @@ function tcpPing(host, port, timeout = 4000) {
 }
 
 // HTTP(S) request through a local HTTP proxy (or direct when proxyPort is 0).
-function request(url, { proxyPort = 0, timeout = 8000, headers = {}, maxBytes = 8 * 1024 * 1024, redirects = 4, onData = null } = {}) {
+function request(url, { proxyPort = 0, timeout = 8000, headers = {}, maxBytes = 8 * 1024 * 1024, redirects = 4, onData = null, method = 'GET', body = null } = {}) {
   return new Promise((resolve, reject) => {
     let u;
     try { u = new URL(url); } catch (e) { reject(new Error('invalid url')); return; }
@@ -66,7 +66,7 @@ function request(url, { proxyPort = 0, timeout = 8000, headers = {}, maxBytes = 
     let finished = false;
     let timer = null;
     const fail = (e) => { if (!finished) { finished = true; clearTimeout(timer); reject(e instanceof Error ? e : new Error(String(e))); } };
-    const hdrs = Object.assign({ Host: u.host, 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Simorgh/1.0', Accept: '*/*', Connection: 'close' }, headers);
+    const hdrs = Object.assign({ Host: u.host, 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Simorgh/1.0', Accept: '*/*', Connection: 'close' }, body == null ? {} : { 'Content-Length': Buffer.byteLength(body) }, headers);
     const onRes = (res) => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects > 0) {
         res.resume(); finished = true; clearTimeout(timer);
@@ -83,11 +83,11 @@ function request(url, { proxyPort = 0, timeout = 8000, headers = {}, maxBytes = 
     let req;
     timer = setTimeout(() => { fail(new Error('timeout')); if (req) req.destroy(); }, timeout);
     if (!proxyPort) {
-      req = (isHttps ? https : http).request(u, { method: 'GET', headers: hdrs, agent: false }, onRes);
-      req.on('error', fail); req.end();
+      req = (isHttps ? https : http).request(u, { method, headers: hdrs, agent: false }, onRes);
+      req.on('error', fail); req.end(body == null ? undefined : body);
     } else if (!isHttps) {
-      req = http.request({ host: '127.0.0.1', port: proxyPort, method: 'GET', path: u.toString(), headers: hdrs, agent: false }, onRes);
-      req.on('error', fail); req.end();
+      req = http.request({ host: '127.0.0.1', port: proxyPort, method, path: u.toString(), headers: hdrs, agent: false }, onRes);
+      req.on('error', fail); req.end(body == null ? undefined : body);
     } else {
       const port = u.port || 443;
       req = http.request({ host: '127.0.0.1', port: proxyPort, method: 'CONNECT', path: `${u.hostname}:${port}`, headers: { Host: `${u.hostname}:${port}` }, agent: false });
@@ -96,8 +96,8 @@ function request(url, { proxyPort = 0, timeout = 8000, headers = {}, maxBytes = 
         if (res.statusCode !== 200) { socket.destroy(); fail(new Error('proxy CONNECT failed: ' + res.statusCode)); return; }
         const tsock = tls.connect({ socket, servername: u.hostname });
         tsock.on('error', fail);
-        const r2 = https.request({ host: u.hostname, port, method: 'GET', path: u.pathname + u.search, headers: hdrs, agent: false, createConnection: () => tsock }, onRes);
-        r2.on('error', fail); r2.end();
+        const r2 = https.request({ host: u.hostname, port, method, path: u.pathname + u.search, headers: hdrs, agent: false, createConnection: () => tsock }, onRes);
+        r2.on('error', fail); r2.end(body == null ? undefined : body);
       });
       req.end();
     }

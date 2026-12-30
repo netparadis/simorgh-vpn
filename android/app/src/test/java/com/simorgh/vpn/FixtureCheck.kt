@@ -109,6 +109,36 @@ object FixtureCheck {
         val sb = batch.a("singboxInputs")!!.mapIndexed { i, raw -> XrayConfig.BatchItem(LinkParser.parseMany(raw.toString()).profiles[0], 23000 + i, 24000 + i) }
         check("batch.singbox", batch["singbox"], SingboxConfig.buildBatch(sb, s, "10.0.2.3"))
 
+        for ((n, item) in fx.a("chains")!!.withIndex()) {
+            item as JObj
+            val p = LinkParser.parseLink(item.s("p"))
+            val front = LinkParser.parseLink(item.s("front"))
+            val cs = Settings.defaults().also { it["directDns"] = "10.0.2.3"; it["fragment"] = true }
+            val label = "chain#$n"
+            check("$label.core", item["core"], try { CoreSelect.resolve(p, cs, front).core } catch (e: CoreSelect.ChainUnsupported) { null })
+            if (item.containsKey("xray")) check("$label.xray", item["xray"], XrayConfig.build(p, cs, XrayConfig.Options(mixedPort = 20001, relayPort = 20002, relayPort2 = 20003, listen = "127.0.0.1", dnsHijack = true, front = front)))
+            if (item.containsKey("xrayBatch")) check("$label.xrayBatch", item["xrayBatch"], XrayConfig.buildBatch(listOf(XrayConfig.BatchItem(p, 21000, 22000, front, 23000)), cs))
+            if (item.containsKey("singbox")) check("$label.singbox", item["singbox"], SingboxConfig.build(p, cs, SingboxConfig.Options(mixedPort = 20001, ruleSetDir = ruleSetDir, haveSet = { have.contains(it) }, serverDomains = listOf(front.s("address")), front = front)))
+        }
+        for (item in fx.a("access")!!) {
+            item as JObj
+            val r = com.simorgh.vpn.core.ConnLog.parseAccess(item.s("input"))
+            check("access(${item.s("input").take(40)})", item["row"], if (r == null) null else com.simorgh.vpn.core.jobj("host" to r.host, "port" to r.port, "net" to r.net, "route" to r.route))
+        }
+        run {
+            val hex = { h: String -> ByteArray(h.length / 2) { h.substring(it * 2, it * 2 + 2).toInt(16).toByte() } }
+            // RFC 7748 section 5.2, and a key pair made by Node
+            check("x25519 vector", "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552", com.simorgh.vpn.core.Warp.x25519(hex("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4"), hex("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c")).joinToString("") { "%02x".format(it) })
+            check("x25519 public key", "3c599924d05d5ea7973e21269a01f8d245228df09f55d978c85beb7bf2705542", com.simorgh.vpn.core.Warp.x25519(hex("f587e16112740e8d8bc1d3dd164c2fd9560203e95f769ad7553f4fbc492adfea"), ByteArray(32).also { it[0] = 9 }).joinToString("") { "%02x".format(it) })
+            val log = com.simorgh.vpn.core.ConnLog()
+            log.xray("x [Info] [1] app/dispatcher: taking detour [direct] for [tcp:a.direct.test:443]", true)
+            log.xray("x [Info] [1] app/dispatcher: default route for tcp:my.example.com:443", true)
+            log.xray("x [Info] [1] app/dispatcher: default route for tcp:my.example.com:443", true)
+            log.xray("x from tcp:1 accepted tcp:1.2.3.4:443 [mixed-in >> proxy]", true)
+            log.xray("x [Info] [1] app/dispatcher: taking detour [dns-out] for [udp:1.1.1.1:53]", true)
+            check("names in the connection list", "my.example.com/proxy/2 a.direct.test/direct/1", log.list().joinToString(" ") { "${it.host}/${it.route}/${it.n}" })
+        }
+
         for (item in fx.a("names")!!) { item as JObj; check("country(${item.s("name")})", item["country"], Geo.fromName(item.s("name"))) }
         for (item in fx.a("dns")!!) {
             item as JObj

@@ -57,12 +57,14 @@ const T = {
 const tr = (k) => (T[store.settings.language] || T.fa)[k];
 
 function push(type, payload) { if (win && !win.isDestroyed()) win.webContents.send('push', type, payload); }
+const cleanName = (n) => String(n || '').replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '').replace(/^[\s|·\-_]+/, '').trim() || n;
 function publicProfile(p) {
-  let core = null; let supported = true;
-  try { core = resolveCore(p, store.settings).core; } catch { supported = false; }
+  let core = null; let supported = true; const front = p.via ? findProfile(p.via) : null;
+  try { core = resolveCore(p, store.settings, front).core; } catch { supported = false; }
   return {
-    id: p.id, name: String(p.name || '').replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '').replace(/^[\s|·\-_]+/, '').trim() || p.name, protocol: p.protocol, address: p.address, port: p.port, desc: parser.describe(p), subId: p.subId || null,
+    id: p.id, name: cleanName(p.name), protocol: p.protocol, address: p.address, port: p.port, desc: parser.describe(p), subId: p.subId || null,
     favorite: !!p.favorite, country: p.country || null, ping: p.ping === undefined ? null : p.ping, core, supported,
+    via: p.via || null, viaName: front ? cleanName(front.name) : null,
     insecure: p.protocol !== 'custom' && genX.needsRelay(p), transport: p.transport && p.transport.type, security: p.tls && p.tls.type,
   };
 }
@@ -119,7 +121,7 @@ async function updateSub(sub) {
   const selectedOld = old.find((p) => p.id === store.data.selectedId);
   for (const p of res.profiles) {
     const o = byRaw.get(p.raw) || old.find((x) => x.name === p.name && x.address === p.address && x.port === p.port);
-    if (o) { p.id = o.id; p.favorite = o.favorite; p.ping = o.ping; p.country = o.country; p.countrySrc = o.countrySrc; }
+    if (o) { p.id = o.id; p.favorite = o.favorite; p.ping = o.ping; p.country = o.country; p.countrySrc = o.countrySrc; if (o.via) p.via = o.via; }
     p.subId = sub.id;
   }
   store.data.profiles = store.data.profiles.filter((p) => p.subId !== sub.id).concat(res.profiles);
@@ -143,7 +145,7 @@ async function fastestOf(list) {
   const signal = { aborted: false }; pingAbort = signal;
   push('pingState', { running: true, ids: list.map((p) => p.id) });
   try {
-    await testProfiles({ coresDir, runDir }, list, Object.assign({}, store.settings, { pingMode: 'real' }), (pid, ms) => {
+    await testProfiles({ coresDir, runDir, find: findProfile }, list, Object.assign({}, store.settings, { pingMode: 'real' }), (pid, ms) => {
       if (signal.aborted) return;
       res.set(pid, ms); const p = findProfile(pid); if (p) p.ping = ms; push('ping', { id: pid, ms });
     }, signal);
@@ -201,7 +203,7 @@ const BACKUP_LOCAL = ['mode', 'splitMode', 'splitApps', 'killSwitch', 'ksAllowLa
 function backupData() {
   return { app: 'paradis', format: 1, platform: 'windows', created: new Date().toISOString(), settings: store.settings,
     subs: store.data.subs.map((s) => ({ id: s.id, url: s.url, name: s.name })),
-    profiles: store.data.profiles.filter((p) => p.raw).map((p) => ({ raw: p.raw, favorite: !!p.favorite, sub: p.subId || '' })) };
+    profiles: store.data.profiles.filter((p) => p.raw).map((p) => ({ raw: p.raw, favorite: !!p.favorite, sub: p.subId || '', via: (p.via && (findProfile(p.via) || {}).raw) || undefined })) };
 }
 /** Merges a backup into the current data: nothing existing is removed, duplicates are skipped. */
 function restoreBackup(b) {
@@ -220,7 +222,7 @@ function restoreBackup(b) {
     const sub = { id: parser.newId(), url: s.url, name: String(s.name || 'Subscription').slice(0, 60), autoName: false, createdAt: Date.now(), updatedAt: 0, count: 0, info: null };
     store.data.subs.push(sub); map[s.id] = sub; subs++;
   }
-  const fresh = [];
+  const fresh = []; const chains = [];
   for (const x of b.profiles) {
     if (!x || typeof x.raw !== 'string') continue;
     const sub = x.sub ? map[x.sub] : undefined;
@@ -230,8 +232,10 @@ function restoreBackup(b) {
     if (store.data.profiles.some((q) => q.raw === p.raw && (q.subId || undefined) === sid)) continue;
     if (sid) { p.subId = sid; sub.count++; }
     if (x.favorite) p.favorite = true;
+    if (typeof x.via === 'string' && x.via) chains.push([p, x.via]);
     store.data.profiles.push(p); fresh.push(p); added++;
   }
+  for (const [p, raw] of chains) { const f = store.data.profiles.find((q) => q.raw === raw && q !== p); if (f) p.via = f.id; }
   if (!store.data.selectedId && store.data.profiles.length) store.data.selectedId = store.data.profiles[0].id;
   store.save(); pushData(); fillCountries(fresh);
   return { ok: true, added, subs };
@@ -315,7 +319,9 @@ async function doConnect(id) {
   const p = findProfile(id || store.data.selectedId) || store.data.profiles[0];
   if (!p) return { ok: false, code: 'NO_PROFILE' };
   if (store.data.selectedId !== p.id) { store.data.selectedId = p.id; store.save(); pushData(); }
-  try { await engine.connect(p); usage.session({ id: p.id, name: p.name, country: p.country }); afterConnect(); return { ok: true }; } catch (e) { return { ok: false, code: e.code || 'ERROR', detail: e.detail || e.message, diagnostics: e.diagnostics || '' }; }
+  const front = p.via ? findProfile(p.via) : null;
+  if (p.via && !front) return { ok: false, code: 'CHAIN_MISSING' };
+  try { await engine.connect(p, { front }); usage.session({ id: p.id, name: p.name, country: p.country }); afterConnect(); return { ok: true }; } catch (e) { return { ok: false, code: e.code || 'ERROR', detail: e.detail || e.message, diagnostics: e.diagnostics || '' }; }
 }
 
 // ---- QR helpers
@@ -346,6 +352,7 @@ async function importText(text) {
   return { added: r.added, dup: r.dup, errors: errors.slice(0, 20), firstId: profiles[0] && profiles[0].id };
 }
 
+let warpBusy = false;
 const handlers = {
   'state:get': async () => snapshot(),
   'settings:set': async (patch) => {
@@ -427,6 +434,39 @@ const handlers = {
     if (set.has(store.data.selectedId)) store.data.selectedId = store.data.profiles[0] ? store.data.profiles[0].id : null;
     store.save(); pushData(); return { ok: true };
   },
+  // chain: reach this server through another one first ('' removes the chain)
+  'profiles:via': async (id, via) => {
+    const p = findProfile(id); if (!p) return { ok: false };
+    if (via) { const f = findProfile(via); if (!f || f === p) return { ok: false }; try { resolveCore(p, store.settings, f); } catch (e) { return { ok: false, code: e.code || 'CHAIN_UNSUPPORTED' }; } p.via = via; } else delete p.via;
+    delete p.ping; store.save(); pushData();
+    const st = engine.getStatus(); if (st.state === 'connected' && st.profileId === id) return doConnect(id);
+    return { ok: true };
+  },
+  'conns:get': async () => engine.connections(),
+  'conns:clear': async () => { engine.conns.reset(); return true; },
+  // free Cloudflare WARP config: register once, then find an endpoint that works on this network
+  'warp:add': async () => {
+    if (warpBusy) return { ok: false, code: 'BUSY' };
+    warpBusy = true;
+    try {
+      const warp = require('./warp'); const st = engine.getStatus();
+      let acc = store.getState('warp');
+      if (!acc || !acc.privateKey) {
+        push('warp', { stage: 'register' });
+        try { acc = await warp.register(st.state === 'connected' ? st.port : 0); } catch (e) { engine.log('app', 'WARP registration failed: ' + e.message); return { ok: false, code: 'WARP_REGISTER', detail: e.message }; }
+        store.setState('warp', acc);
+      }
+      const best = await warp.findEndpoint({ coresDir, runDir }, acc, store.settings, (i, n) => push('warp', { stage: 'scan', i, n }));
+      engine.log('app', best ? `WARP: ${best.host}:${best.port} answers in ${best.ms} ms` : 'WARP: no endpoint answered on this network');
+      const old = store.data.profiles.find((p) => p.wg && p.wg.privateKey === acc.privateKey);
+      const np = best || !old ? warp.profileFor(acc, best ? best.host : '162.159.192.1', best ? best.port : 2408) : old;
+      np.ping = best ? best.ms : -1;
+      if (old && np !== old) { np.id = old.id; np.via = old.via; np.favorite = old.favorite; np.country = old.country; np.countrySrc = old.countrySrc; store.data.profiles[store.data.profiles.indexOf(old)] = np; } else if (!old) store.data.profiles.push(np);
+      if (!store.data.selectedId) store.data.selectedId = np.id;
+      store.save(); pushData();
+      return { ok: true, id: np.id, works: !!best, ms: best ? best.ms : -1 };
+    } finally { warpBusy = false; }
+  },
   'profiles:favorite': async (id, fav) => { const p = findProfile(id); if (p) { p.favorite = !!fav; store.save(); pushData(); } return { ok: true }; },
   'profiles:raw': async (id) => { const p = findProfile(id); return p ? { name: p.name, raw: p.protocol === 'custom' ? JSON.stringify(JSON.parse(p.raw), null, 2) : p.raw, custom: p.protocol === 'custom' } : null; },
   'profiles:edit': async (id, { name, raw }) => {
@@ -437,7 +477,7 @@ const handlers = {
       try {
         if (raw.trim().startsWith('{') || raw.trim().startsWith('[')) { np = parser.parseCustomJson(raw.trim()); np.raw = raw.trim(); } else np = parser.parseLink(raw.trim());
       } catch (e) { return { ok: false, error: e.message }; }
-      np.id = p.id; np.subId = p.subId; np.favorite = p.favorite; np.country = null;
+      np.id = p.id; np.via = p.via; np.subId = p.subId; np.favorite = p.favorite; np.country = null;
     }
     const nm = String(name || '').trim();
     if (nm && nm !== np.name) { np.name = nm.slice(0, 120); np.raw = parser.renameRaw(np, np.name); if (np === p) np.country = geo.fromName(np.name) || p.country; }
@@ -453,6 +493,7 @@ const handlers = {
     try { np = linkbuild.applyFlat(p, fields || {}); } catch (e) { return { ok: false, error: e.message }; }
     try { before = linkbuild.applyFlat(p, linkbuild.toFlat(p)).raw; } catch { /* compare as changed */ }
     if (np.raw === before) return { ok: true, code: 'SAME' };
+    if (p.via) np.via = p.via;
     const idx = store.data.profiles.indexOf(p);
     // a config from a subscription would be overwritten by the next update: keep the edit as a manual copy
     if (p.subId) { np.id = parser.newId(); store.data.profiles.splice(idx + 1, 0, np); store.save(); pushData(); fillCountries([np]); return { ok: true, code: 'COPIED', id: np.id }; }
@@ -546,7 +587,7 @@ const handlers = {
     const list = store.data.profiles.filter((p) => !set || set.has(p.id));
     push('pingState', { running: true, ids: list.map((p) => p.id) });
     try {
-      await testProfiles({ coresDir, runDir }, list, store.settings, (pid, ms) => {
+      await testProfiles({ coresDir, runDir, find: findProfile }, list, store.settings, (pid, ms) => {
         if (signal.aborted) return;
         const p = findProfile(pid); if (p) p.ping = ms;
         push('ping', { id: pid, ms });

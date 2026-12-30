@@ -231,6 +231,8 @@ fun SettingsScreen() {
                 Divider()
                 NavRow(R.drawable.ic_l_smartphone, tr("shortcuts"), tr("shortcuts_sub")) { Ui.addWidget?.invoke() }
                 Divider()
+                NavRow(R.drawable.ic_l_activity, tr("conns"), tr("conns_sub")) { Nav.open("conns") }
+                Divider()
                 NavRow(R.drawable.ic_l_scroll_text, tr("logs"), tr("logs_sub")) { Nav.open("logs") }
                 Divider()
                 NavRow(R.drawable.ic_l_info, tr("about"), "", value = Fmt.digits(App.appVersion, lang)) { Nav.open("about") }

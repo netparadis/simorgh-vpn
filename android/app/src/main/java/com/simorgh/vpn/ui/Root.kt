@@ -75,6 +75,7 @@ object Ui {
     var profileSheet by mutableStateOf<String?>(null)
     var profileSheetMode by mutableStateOf("")
     var speedSheet by mutableStateOf(false)
+    var warpSheet by mutableStateOf(false)
     /** Saves text to a file the user picks; opens a backup file; offers to pin the home-screen widget. */
     var saveFile: ((name: String, text: String) -> Unit)? = null
     var pickBackup: (() -> Unit)? = null
@@ -117,6 +118,7 @@ fun Root() {
                         "tab:settings" -> SettingsScreen()
                         "usage" -> UsageScreen()
                         "logs" -> LogsScreen()
+                        "conns" -> ConnectionsScreen()
                         "about" -> AboutScreen()
                         "split" -> SplitScreen()
                         "edit" -> EditConfigScreen()
@@ -127,6 +129,7 @@ fun Root() {
             }
             ToastHost(bottomOffset = if (page == null) 84.dp else 20.dp)
         }
+        if (Ui.warpSheet) WarpSheet { Ui.warpSheet = false }
         if (Ui.speedSheet) SpeedSheet { Ui.speedSheet = false }
         if (Ui.addSheet) key(Ui.addMode) { AddSheet(onClose = { Ui.addSheet = false }) }
         BackHandler(enabled = page != null || Nav.tab != "home") { Nav.back() }

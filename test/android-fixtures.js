@@ -53,6 +53,7 @@ const LINKS = [
   'socks://so3.example.com:1082#socks anon',
   'wireguard://' + encodeURIComponent('cHJpdmF0ZWtleXByaXZhdGVrZXlwcml2YXRla2V5cHI=') + '@wg.example.com:51820?publickey=' + encodeURIComponent('cHVibGlja2V5cHVibGlja2V5cHVibGlja2V5cHVibGk=') + '&address=10.7.0.2,fd00::2&mtu=1380&reserved=1,2,3#WG SE',
   'wg://key@wg2.example.com?publickey=pk&presharedkey=psk#wg default',
+  'wireguard://' + encodeURIComponent('cHJpdg==') + '@162.159.192.9:2408?publickey=' + encodeURIComponent('cHVi') + '&address=172.16.0.2,2606:4700::2&mtu=1280&reserved=1,2,3&noise=1#WARP',
 ];
 
 const JSONS = [
@@ -73,6 +74,7 @@ const TEXTS = [
   '// comment\n{ "outbounds": [ { "protocol": "socks", "settings": { "servers": [ { "address": "c.example.com", "port": 1080, "users": [ { "user": "u", "pass": "p" } ] } ] }, }, ], /* x */ }',
   'vless://x', 'vless://' + U + '@:443', 'ss://###', 'trojan://@h.example.com:443', 'vmess://' + b64('{"add":"","id":""}'), 'tuic://u:p@h.example.com:notaport', '', '   ',
   '[' + JSONS[3] + ',' + JSONS[1] + ']',
+  ...require('./clash-samples'),
 ];
 
 const SETTINGS = [
@@ -145,6 +147,22 @@ for (const t of TEXTS) {
   sbCfg.dns = { servers: [{ tag: 'dns-direct', type: 'udp', server: s.directDns }] }; sbCfg.route.auto_detect_interface = false;
   out.batch = { xrayInputs: xs.map((x) => x.profile.raw), singboxInputs: sb.map((x) => x.profile.raw), xray: JSON.parse(JSON.stringify(genX.buildXrayBatch(xs, s))), singbox: JSON.parse(JSON.stringify(sbCfg)) };
 }
+// two-server chains: every protocol behind and in front of every kind of transport
+out.chains = [];
+{
+  const parsed = LINKS.map((l) => parser.parseMany(l).profiles[0]); const s = Object.assign({}, DEFAULT_SETTINGS, { directDns: '10.0.2.3', fragment: true });
+  for (let i = 0; i < parsed.length; i++) for (const j of [0, 2, 25, (i * 7 + 3) % parsed.length]) {
+    const p = parsed[i]; const front = parsed[j]; const c = { p: p.raw, front: front.raw, core: null };
+    try { c.core = resolveCore(p, s, front).core; } catch { /* cannot be chained */ }
+    if (genX.supports(p) && genX.supports(front)) c.xray = genX.buildXray(p, s, { mixedPort: 20001, relayPort: 20002, relayPort2: 20003, listen: '127.0.0.1', dnsHijack: true, front });
+    const inner = require('../src/main/coresel').innerOf(p);
+    if (genS.supports(inner) && genS.supports(front)) c.singbox = genS.buildSingbox(p, s, { mixedPort: 20001, clashPort: 0, tun: false, ruleSetDir, serverDomains: [front.address], listen: '127.0.0.1', noAutoDetect: true, front });
+    if (c.xray) c.xrayBatch = genX.buildXrayBatch([{ profile: p, front, port: 21000, relayPort: 22000, relayPort2: 23000 }], s);
+    out.chains.push(JSON.parse(JSON.stringify(c)));
+  }
+}
+// access lines of Xray -> rows of the connection list
+out.access = ['2026/12/30 23:43:37.5 from tcp:127.0.0.1:5 accepted tcp:192.0.2.2:18080 [mixed-in >> proxy]', 'x from 127.0.0.1:5 accepted //A.example.com:443 [mixed-in -> direct]', 'x accepted http://a.example.com/x?y=1:2 [mixed-in -> block]', 'x accepted udp:1.1.1.1:53 [mixed-in -> dns-out]', 'x accepted tcp:a:1 [direct-in -> direct]', 'x accepted tcp:[2001:db8::1]:443 [mixed-in -> proxy]', 'nothing'].map((input) => ({ input, row: require('../src/main/connlog').parseAccess(input) }));
 for (const n of ['🇩🇪 Server 1', 'Frankfurt-02', 'NL | Amsterdam', 'آلمان ۲', 'tehran-direct', 'US-East', 'My IP TV', 'fast server', 'Hong Kong 3', '[TR] x', 'uk_london', 'vip-SG-01', 'GB premium', '🇺🇸🇩🇪 multi', 'server.de.example', 'ID server']) out.names.push({ name: n, country: geo.fromName(n) });
 const rules = require('../src/main/rules');
 for (const a of ['', 'local', 'https://1.1.1.1/dns-query', 'https://dns.example.com:8443/custom', 'tls://dns.google', 'h3://9.9.9.9', 'udp://8.8.8.8:5353', '8.8.8.8', '[2001:4860:4860::8888]:53', 'quic://dns.adguard.com', 'weird value/x']) { const d = rules.parseDns(a); out.dns.push({ input: a, type: d.type, host: d.host || '', port: d.port || 0, path: d.path || '' }); }

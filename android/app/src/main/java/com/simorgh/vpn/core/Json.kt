@@ -301,8 +301,9 @@ object B64 {
 
     fun decode(input: String): String = String(decodeBytes(input), Charsets.UTF_8)
 
-    fun encode(text: String): String {
-        val b = text.toByteArray(Charsets.UTF_8)
+    fun encode(text: String): String = encodeBytes(text.toByteArray(Charsets.UTF_8))
+
+    fun encodeBytes(b: ByteArray): String {
         val sb = StringBuilder()
         var i = 0
         while (i < b.size) {

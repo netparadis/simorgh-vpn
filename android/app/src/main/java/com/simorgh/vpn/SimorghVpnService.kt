@@ -110,7 +110,7 @@ class SimorghVpnService : VpnService() {
             state = "starting"; core = coreName; socksPort = port; profileId = cfg.optString("profileId")
             emit(JSONObject().put("state", "starting").put("stage", "core"))
 
-            val p = Cores.start(this, "core", coreName, cfg.getString("config"))
+            val p = Cores.start(this, "core", coreName, cfg.getString("config"), if (coreName == "xray") App.xrayLine(cfg.optBoolean("connNames"), cfg.optBoolean("quiet")) else null)
             process = p
             if (!Cores.waitForPort(p, port, 20000)) {
                 fail("START_FAILED", Logs.tail("core", 6), gen)

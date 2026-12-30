@@ -126,7 +126,7 @@ class VpnEndToEndTest {
         assertTrue("sing-box binary runs", Cores.version(ctx, "singbox").isNotEmpty())
 
         // local proxy server (same Xray binary, server config)
-        val server = """{"log":{"loglevel":"info"},"inbounds":[{"listen":"127.0.0.1","port":$serverPort,"protocol":"vless","settings":{"clients":[{"id":"$uuid"}],"decryption":"none"},"streamSettings":{"network":"ws","wsSettings":{"path":"/ws"}}}],"outbounds":[{"protocol":"freedom"}]}"""
+        val server = """{"log":{"loglevel":"info"},"inbounds":[{"listen":"127.0.0.1","port":$serverPort,"protocol":"vless","settings":{"clients":[{"id":"$uuid"}],"decryption":"none"},"streamSettings":{"network":"ws","wsSettings":{"path":"/ws"}}},{"listen":"127.0.0.1","port":18444,"protocol":"vmess","settings":{"clients":[{"id":"$uuid"}]}}],"outbounds":[{"protocol":"freedom","settings":{"firewall":[{"action":"allow"}]}}]}"""
         val sp = Cores.start(ctx, "server", "xray", server)
         assertTrue("server started: " + Logs.tail("server", 5), Cores.waitForPort(sp, serverPort, 20000))
         val before = shell("sh /data/local/tmp/simorgh-fetch.sh")
@@ -394,6 +394,66 @@ class VpnEndToEndTest {
             waitFor("widget tap connects", 60000) { App.status.connected }
             main { App.disconnect() }
             waitFor("disconnected after the shortcuts", 15000) { App.status.state == "disconnected" && SimorghVpnService.state == "idle" }
+
+            // ---- two-server chain: the second server is reached through the first one, with both cores
+            val vm = android.util.Base64.encodeToString("""{"v":"2","ps":"Second Hop","add":"127.0.0.1","port":"18444","id":"$uuid","aid":"0","scy":"auto","net":"tcp","type":"none"}""".toByteArray(), android.util.Base64.NO_WRAP)
+            val hop = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.importText("vmess://$vm") }.firstId!!
+            assertTrue("chain stored", runOnMain { App.setVia(hop, good.id) }.ok)
+            assertEquals("chain shown in the list", "Emulator Test", App.profile(hop)!!.viaName)
+            assertEquals("chain is part of a backup", 1, Regex("\"via\"").findAll(App.backupJson()).count())
+            for (core in listOf("xray", "singbox")) {
+                main { App.setSettings(mapOf("core" to core, "connNames" to (core == "xray"))); App.connect(hop) }
+                waitFor("[chain/$core] connected", 60000) { App.status.connected && App.status.profileId == hop && App.status.core == core }
+                val hops0 = Regex("accepted tcp:127\\.0\\.0\\.1:18444").findAll(Logs.tail("server", 800)).count()
+                assertTrue("[chain/$core] traffic\n" + Logs.tail("core", 12), fetch().contains(" 204"))
+                Thread.sleep(800)
+                val hops1 = Regex("accepted tcp:127\\.0\\.0\\.1:18444").findAll(Logs.tail("server", 800)).count()
+                assertTrue("[chain/$core] the first server was asked to reach the second one ($hops0 -> $hops1)", hops1 > hops0)
+                // the connection list names the site and its route
+                main { Nav.go("settings"); Nav.open("conns") }
+                shell("sh /data/local/tmp/simorgh-fetch.sh")
+                val rows = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.connections() }
+                Logs.add("app", "connections [$core]: " + rows.take(8).joinToString { "${it.host}:${it.port} ${it.route} x${it.n}" })
+                assertTrue("[$core] connection list has entries through the VPN: ${rows.size}", rows.any { it.route == "proxy" })
+                if (core == "xray") assertTrue("[$core] sites are shown by name", rows.any { it.host.any { c -> c in 'a'..'z' } })
+                screenshot("28-connections-$core")
+                main { Nav.go("home") }
+            }
+            waitFor("[chain] latency measured", 30000) { App.status.delay > 0 }
+            main { App.disconnect() }
+            waitFor("[chain] disconnected", 15000) { App.status.state == "disconnected" && SimorghVpnService.state == "idle" }
+            main { App.setSettings(mapOf("core" to "auto", "connNames" to false)); App.pings.remove(hop); App.ping(listOf(hop)) }
+            waitFor("[chain] latency test finished", 60000) { !App.pingRunning }
+            assertTrue("[chain] latency test goes through both: ${App.pings[hop]}", (App.pings[hop] ?: 0) > 0)
+            main { Nav.go("locations") }; screenshot("29-chain-in-list")
+            main { Ui.profileSheet = hop; Ui.profileSheetMode = "chain" }; screenshot("30-chain-picker")
+            main { Ui.profileSheet = null; Ui.profileSheetMode = "" }
+            assertTrue("chain removed", runOnMain { App.setVia(hop, "") }.ok && App.profile(hop)!!.via == null)
+            main { App.delete(listOf(hop)) }
+
+            // ---- a Clash config
+            val clash = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.importText("proxies:\n  - {name: Clash One, type: trojan, server: c1.example.com, port: 443, password: x}\n  - name: Clash Two\n    type: hysteria2\n    server: c2.example.com\n    port: 8443\n    password: y\n") }
+            assertEquals("Clash configs imported", 2, clash.added)
+            main { App.delete(App.profiles.filter { it.name.startsWith("Clash ") }.map { it.id }) }
+
+            // ---- WARP: the real Cloudflare service; it may refuse this network, so only its behaviour in the app is checked
+            main { Nav.go("home"); Ui.warpSheet = true }; screenshot("31-warp")
+            main { Ui.warpSheet = false }
+            val warp = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.addWarp() }
+            Logs.add("app", "WARP result: ok=${warp.ok} code=${warp.code} ${if (warp.ok) "ms=${warp.count}" else warp.detail}")
+            if (warp.ok) {
+                val w = App.profile(warp.detail)!!
+                assertEquals("WARP config", listOf("WARP", "xray"), listOf(w.name, w.core))
+                if (warp.count > 0) {
+                    main { App.connect(w.id) }
+                    waitFor("WARP connected", 60000) { App.status.connected && App.status.profileId == w.id }
+                    assertTrue("traffic and DNS through WARP\n" + Logs.tail("core", 12), fetch().contains(" 204"))
+                    Logs.add("app", "WARP traffic: ok")
+                    main { App.disconnect() }
+                    waitFor("WARP disconnected", 15000) { App.status.state == "disconnected" && SimorghVpnService.state == "idle" }
+                }
+                main { App.select(good.id); App.delete(listOf(w.id)) }
+            } else assertEquals("WARP_REGISTER", warp.code)
 
             // ---- automatic failover: connected to a manual config whose server is gone, the app moves to the working one
             val deadImp = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.importText("vless://$uuid@127.0.0.1:9?type=ws&path=%2Fws#Dead%20Manual") }

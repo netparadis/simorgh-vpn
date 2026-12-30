@@ -17,6 +17,7 @@ const crypto = require('crypto');
 const TUN_NAME = 'simorgh-tun';
 
 const { resolveCore } = require('./coresel');
+const { ConnLog } = require('./connlog');
 
 class Engine extends EventEmitter {
   /**
@@ -37,6 +38,7 @@ class Engine extends EventEmitter {
     this.userStop = false;
     this.retries = 0;
     this.opId = 0;
+    this.conns = new ConnLog();
   }
 
   exe(name) { return path.join(this.ctx.coresDir, name + (isWin ? '.exe' : '')); }
@@ -72,9 +74,11 @@ class Engine extends EventEmitter {
     // sing-box runs at info level for start-up detection; show only what the user asked for
     const RANK = { TRACE: 0, DEBUG: 1, INFO: 2, WARN: 3, ERROR: 4, FATAL: 5, PANIC: 5 };
     const want = { debug: 1, info: 2, warning: 3, error: 4, none: 4 }[this.getSettings().logLevel || 'warning'] || 3;
+    const joined = kind === 'xray' && this.getSettings().mode === 'tun';
     const onData = (buf) => {
       for (const line of String(buf).split(/\r?\n/)) {
         if (!line.trim()) continue;
+        if (kind === 'xray') this.conns.access(line, joined);
         if (/sing-box started|Xray .* started/.test(line)) rec.started = true;
         let rank = 3;
         if (kind !== 'xray') { const m = /\b(TRACE|DEBUG|INFO|WARN|ERROR|FATAL|PANIC)\b/.exec(line.replace(/\x1b\[[0-9;]*m/g, '').slice(0, 60)); if (m) rank = RANK[m[1]]; }
@@ -130,12 +134,12 @@ class Engine extends EventEmitter {
     const tail = rec.tail.slice(-4).join('\n');
     this.log('app', 'core stopped unexpectedly');
     const s = this.getSettings();
-    const profile = this.last && this.last.profile;
+    const profile = this.last && this.last.profile; const front = this.last && this.last.front;
     this.teardown(false).then(() => {
       this.setStatus({ state: 'disconnected', error: { code: 'CORE_EXIT', detail: tail }, since: 0, ipInfo: null, delay: 0 });
       if (s.autoReconnect !== false && profile && !this.userStop && this.retries < 3) {
         this.retries++;
-        setTimeout(() => { if (this.status.state === 'disconnected' && !this.userStop) this.connect(profile, { retry: true }).catch(() => {}); }, 1500 * this.retries);
+        setTimeout(() => { if (this.status.state === 'disconnected' && !this.userStop) this.connect(profile, { retry: true, front }).catch(() => {}); }, 1500 * this.retries);
       }
     });
   }
@@ -176,9 +180,11 @@ class Engine extends EventEmitter {
     let s = this.getSettings();
     this.userStop = false;
     if (!opts.retry) this.retries = 0;
-    this.last = { profile };
+    const front = opts.front || null;
+    this.last = { profile, front };
+    this.conns.reset(); this.connSrc = 0;
     let pick;
-    try { pick = resolveCore(profile, s); } catch (e) { this.setStatus({ state: 'disconnected', error: { code: 'UNSUPPORTED' } }); throw e; }
+    try { pick = resolveCore(profile, s, front); } catch (e) { this.setStatus({ state: 'disconnected', error: { code: e.code || 'UNSUPPORTED' } }); throw e; }
     const tun = s.mode === 'tun';
     this.setStatus({ state: 'connecting', profileId: profile.id, core: pick.core, mode: s.mode, error: null, fallback: pick.fallback, ipInfo: null, delay: 0, since: 0, attempt: 1 });
     try {
@@ -211,7 +217,7 @@ class Engine extends EventEmitter {
             variants[i].tunAddr4 = process.env.SIMORGH_TEST_TUN_ADDR || tunwin.pickTunAddress(usedAddrs, triedAddrs); triedAddrs.push(variants[i].tunAddr4.split('/')[0]);
             variants[i].tunAddr6 = `fd${rnd().slice(0, 2)}:${rnd()}:${rnd()}::1/126`;
           }
-          mixedPort = await this.startCores(profile, s, pick, variants[i], my);
+          mixedPort = await this.startCores(profile, s, pick, variants[i], my, front);
           break;
         } catch (e) {
           if (e.code === 'TUN_FAILED' && i === variants.length - 1 && isWin) {
@@ -261,7 +267,7 @@ class Engine extends EventEmitter {
   }
 
   /** Starts the core process(es) for one attempt; resolves with the local proxy port. */
-  async startCores(profile, s0, pick, variant, my) {
+  async startCores(profile, s0, pick, variant, my, front) {
     const tun = s0.mode === 'tun';
     // strict routing is what keeps Windows from sending DNS (and IPv6) around the tunnel: always on there
     const s = Object.assign({}, s0, tun ? { tunMtu: variant.tunMtu, tunStack: variant.tunStack } : {}, tun && isWin ? { strictRoute: true } : {});
@@ -269,14 +275,14 @@ class Engine extends EventEmitter {
     if (tun) this.log('app', `TUN adapter ${variant.tunName}, address ${variant.tunAddr4}, mtu ${variant.tunMtu}, stack ${variant.tunStack}`);
       this.setStatus({ stage: 'core' });
       const mixedPort = await this.pickPort(s.mixedPort || 10808);
-      const [apiPort, relayPort, clash2, directPort] = await nu.getFreePorts(4);
+      const [apiPort, relayPort, clash2, directPort, relayPort2] = await nu.getFreePorts(5);
       this.directPort = directPort;
       const directProcesses = [...this.coreNames(), this.ctx.appExeName].filter(Boolean);
-      const serverDomains = [profile.address];
+      const serverDomains = [(front || profile).address];
       const common = { ruleSetDir: path.join(this.ctx.coresDir, 'rule-sets'), directProcesses, serverDomains, tunName: this.tunName || TUN_NAME, tunAddr4: variant.tunAddr4, tunAddr6: variant.tunAddr6 };
       let mainRec; let tunRec = null; let tunApiPort = 0;
       if (pick.core === 'xray') {
-        const cfg = genX.buildXray(profile, s, { mixedPort, metricsPort: apiPort, relayPort, directPort });
+        const cfg = genX.buildXray(profile, s, { mixedPort, metricsPort: apiPort, relayPort, relayPort2, directPort, front });
         mainRec = this.spawnCore('xray', cfg);
         if (tun) {
           const c2 = genS.buildSingbox(null, s, Object.assign({ tun: true, chainSocksPort: mixedPort, clashPort: clash2 }, common));
@@ -285,7 +291,7 @@ class Engine extends EventEmitter {
         }
         this.statsSrc = { type: 'xray', port: apiPort };
       } else {
-        const cfg = genS.buildSingbox(profile, s, Object.assign({ mixedPort, clashPort: apiPort, tun, directPort }, common));
+        const cfg = genS.buildSingbox(profile, s, Object.assign({ mixedPort, clashPort: apiPort, tun, directPort, front }, common));
         mainRec = this.spawnCore('singbox', cfg);
         if (tun) { tunRec = mainRec; tunApiPort = apiPort; }
         this.statsSrc = { type: 'singbox', port: apiPort };
@@ -304,7 +310,16 @@ class Engine extends EventEmitter {
         }
         if (!tunRec.started) { const e = new Error('TUN failed to start'); e.code = 'TUN_FAILED'; e.detail = tunRec.tail.slice(-5).join('\n'); throw e; }
       }
+    this.connSrc = pick.core === 'singbox' ? apiPort : tunApiPort;
     return mixedPort;
+  }
+
+  /** Recent and open connections (asks the core only when called, so nothing runs while the page is closed). */
+  async connections() {
+    if (this.status.state === 'connected' && this.connSrc) {
+      try { this.conns.live(JSON.parse((await nu.request(`http://127.0.0.1:${this.connSrc}/connections`, { timeout: 1500 })).body.toString('utf8'))); } catch { /* core busy */ }
+    }
+    return { connected: this.status.state === 'connected', live: !!this.connSrc, rows: this.conns.list() };
   }
 
   async teardown(releaseKs) {

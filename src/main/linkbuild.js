@@ -78,7 +78,7 @@ function buildLink(p) {
     case 'socks': return `socks://${p.username ? enc(p.username) + ':' + enc(p.password || '') + '@' : ''}${hostPort(p)}` + frag(p);
     case 'wireguard': {
       const w = p.wg || {};
-      return `wireguard://${enc(w.privateKey || '')}@${hostPort(p)}` + query([['publickey', w.publicKey], ['presharedkey', w.presharedKey], ['address', (w.addresses || []).join(',')], ['mtu', w.mtu || ''], ['reserved', (w.reserved || []).length === 3 ? w.reserved.join(',') : '']]) + frag(p);
+      return `wireguard://${enc(w.privateKey || '')}@${hostPort(p)}` + query([['publickey', w.publicKey], ['presharedkey', w.presharedKey], ['address', (w.addresses || []).join(',')], ['mtu', w.mtu || ''], ['noise', w.noise ? '1' : ''], ['reserved', (w.reserved || []).length === 3 ? w.reserved.join(',') : '']]) + frag(p);
     }
     default: throw new Error('this kind of config cannot be edited field by field');
   }
@@ -86,11 +86,11 @@ function buildLink(p) {
 
 // ---- the editor's flat form: "tls.sni" -> text
 const INT = ['port', 'alterId', 'hy2.upMbps', 'hy2.downMbps', 'wg.mtu'];
-const BOOL = ['transport.multiMode', 'tls.allowInsecure', 'tls.disableSni'];
+const BOOL = ['wg.noise', 'transport.multiMode', 'tls.allowInsecure', 'tls.disableSni'];
 const LIST = ['tls.alpn', 'wg.addresses', 'wg.reserved'];
 const KEYS = ['name', 'address', 'port', 'uuid', 'encryption', 'flow', 'password', 'alterId', 'security', 'method', 'username',
   'hy2.obfs', 'hy2.obfsPassword', 'hy2.ports', 'hy2.upMbps', 'hy2.downMbps', 'tuic.congestion', 'tuic.udpRelayMode',
-  'wg.privateKey', 'wg.publicKey', 'wg.presharedKey', 'wg.addresses', 'wg.mtu', 'wg.reserved',
+  'wg.privateKey', 'wg.publicKey', 'wg.presharedKey', 'wg.addresses', 'wg.mtu', 'wg.reserved', 'wg.noise',
   'transport.type', 'transport.host', 'transport.path', 'transport.mode', 'transport.extra', 'transport.serviceName', 'transport.authority', 'transport.multiMode', 'transport.headerType', 'transport.seed',
   'tls.type', 'tls.sni', 'tls.alpn', 'tls.fingerprint', 'tls.allowInsecure', 'tls.publicKey', 'tls.shortId', 'tls.spiderX', 'tls.disableSni', 'tls.pinSHA256'];
 
