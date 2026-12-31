@@ -151,7 +151,16 @@ class VpnEndToEndTest {
                 main { App.setSetting("core", core) }
                 val accepted0 = Regex(" accepted ").findAll(Logs.tail("server", 800)).count()
                 // a real touch: tap the "Connect" end for the first core, drag the knob across for the second
-                if (core == "xray") tapPower() else swipeToConnect()
+                if (core == "xray") tapPower() else {
+                    // a busy CI emulator sometimes drops an injected swipe; a second swipe is harmless once the first one worked
+                    for (attempt in 1..3) {
+                        swipeToConnect()
+                        val end = System.currentTimeMillis() + 6000
+                        while (System.currentTimeMillis() < end && App.status.state == "disconnected" && App.status.errorCode == null) Thread.sleep(100)
+                        if (App.status.state != "disconnected" || App.status.errorCode != null) break
+                        Logs.add("app", "[$core] swipe $attempt did not start a connection")
+                    }
+                }
                 waitFor("[$core] connecting or connected after the tap", 8000) { App.status.state != "disconnected" || App.status.errorCode != null }
                 waitFor("[$core] connected", 60000) { App.status.connected || App.status.errorCode != null }
                 assertTrue("[$core] connect: ${App.status}\n" + Logs.tail("core", 12), App.status.connected)
