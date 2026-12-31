@@ -36,7 +36,14 @@ async function packMac() {
   fs.symlinkSync('/Applications', path.join(stage, 'Applications'));
   fs.copyFileSync(path.join(root, 'extras', 'mac', 'README-FA.txt'), path.join(stage, 'راهنمای نصب.txt'));
   const dmg = path.join(out, `Paradis-${pkg.version}-mac-${arch}.dmg`);
-  sh('hdiutil', ['create', '-volname', 'Paradis', '-srcfolder', stage, '-ov', '-format', 'ULMO', dmg]);
+  // "Resource busy" happens now and then while the system indexes the new volume: try again
+  for (let i = 0; ; i++) {
+    try { sh('hdiutil', ['create', '-volname', 'Paradis', '-srcfolder', stage, '-ov', '-format', 'ULMO', dmg]); break; } catch (e) {
+      if (i >= 5) throw e;
+      console.log('hdiutil failed, retrying in a moment');
+      cp.spawnSync('sleep', [String(4 * (i + 1))]);
+    }
+  }
   console.log('packed ->', dmg);
 }
 
