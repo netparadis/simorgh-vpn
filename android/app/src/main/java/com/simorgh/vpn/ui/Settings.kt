@@ -205,7 +205,7 @@ fun SettingsScreen() {
     val lang = LocalLang.current
     val s = App.settings
     val scroll = rememberScrollState()
-    androidx.compose.runtime.SideEffect { Ui.settingsScroll = scroll.value }
+    LaunchedEffect(scroll) { androidx.compose.runtime.snapshotFlow { scroll.value }.collect { Ui.settingsScroll = it } }
     Column(Modifier.fillMaxSize()) {
         TopBar(tr("nav_settings"))
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
