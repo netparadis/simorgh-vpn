@@ -769,8 +769,14 @@ async function quitApp() {
   app.exit(0);
 }
 
+// Sharing needs a firewall rule on Windows; with administrator rights it is added without asking.
+async function ensureShareFirewall(st) {
+  if (!isWin || !admin || !st.sharePort) return;
+  try { const f = await share.fwStatus(st.sharePort); if (!f.ok) { const r = await share.fwAllow(st.sharePort); engine.log('app', `sharing: firewall rule for port ${st.sharePort} ${r.ok ? 'added' : 'could not be added'}`); } } catch { /* the page offers a button */ }
+}
 let lastState = '';
-engine.on('status', (st) => { push('status', st); updateTray(); if (st.state !== lastState) { lastState = st.state; healthFails = 0; if (st.state !== 'connected' && st.state !== 'disconnected') setHealth(''); scheduleHealth(true); store.setState('status', st.state); } });
+engine.on('status', (st) => {
+  if (st.state === 'connected' && lastState !== 'connected') ensureShareFirewall(st); push('status', st); updateTray(); if (st.state !== lastState) { lastState = st.state; healthFails = 0; if (st.state !== 'connected' && st.state !== 'disconnected') setHealth(''); scheduleHealth(true); store.setState('status', st.state); } });
 let usageRef = { since: 0, up: 0, down: 0, t: 0 };
 engine.on('stats', (x) => {
   push('stats', x);
