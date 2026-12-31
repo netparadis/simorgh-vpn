@@ -568,7 +568,8 @@ object App {
                         fun first(urls: List<String>, via: Int, parse: (String) -> Any?): Any? { for (u in urls) { try { val x = Net.http(u, via, 7000); if (x.status == 200) { val v = parse(x.body); if (v != null) return v } } catch (_: Throwable) { } }; return null }
                         val v4 = listOf("http://ip-api.com/json/?fields=status,country,countryCode,query", "https://api.ipify.org", "https://ipv4.icanhazip.com")
                         val v6 = listOf("https://api6.ipify.org", "https://ipv6.icanhazip.com")
-                        fun dnsUrl() = "http://" + LinkParser.newId().replace("-", "") + java.lang.Long.toHexString(System.nanoTime()) + ".edns.ip-api.com/json"
+                        // the service expects a random name of exactly 32 characters
+                        fun dnsUrl() = "http://" + (LinkParser.newId() + LinkParser.newId()).take(32).padEnd(32, '0') + ".edns.ip-api.com/json"
                         val real = async { first(v4, 0) { com.simorgh.vpn.core.Leak.parseV4(it) } }
                         val seen = async { first(v4, port) { com.simorgh.vpn.core.Leak.parseV4(it) } }
                         val seen6 = async { first(v6, port) { com.simorgh.vpn.core.Leak.parseV6(it) } }

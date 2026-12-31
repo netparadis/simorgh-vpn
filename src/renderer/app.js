@@ -760,9 +760,12 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     const aq = $('#appQ'); if (aq) aq.addEventListener('input', (e) => { S.appQuery = e.target.value; const pos = e.target.selectionStart; renderSubpage(); const n = $('#appQ'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
   }
   // ---- sharing with other devices
+  let shareSeq = 0;
   async function loadShare() {
     const box = $('#shareBox'); if (!box) return;
-    const d = await api.invoke('share:info').catch(() => null); if (!d || !$('#shareBox') || S.subpage !== 'share') return;
+    // answers can arrive out of order (two switches flipped quickly): only the latest one is drawn
+    const my = ++shareSeq;
+    const d = await api.invoke('share:info').catch(() => null); if (!d || my !== shareSeq || !$('#shareBox') || S.subpage !== 'share') return;
     S.share = d;
     if (!d.on) { $('#shareBox').innerHTML = ''; return; }
     const host = d.addrs[0] ? d.addrs[0].address : '';

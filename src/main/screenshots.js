@@ -238,6 +238,7 @@ async function run({ usage, win, engine, store, dir, pushData, app }) {
       for (let i = 0; i < 30 && await js("!!document.querySelector('.toast')"); i++) await wait(400);
       await click(tb); checks.mapTopButtons = (await js('document.documentElement.dataset.theme')) !== th0; await click(tb);
       // ---- sharing with other devices
+      Object.assign(store.settings, { share: false, shareAuth: false, sharePass: '', sharePort: 10810 }); pushData(); await wait(300);
       await js("window.__ui.go('settings')"); await wait(400); await shot('29-settings-tools');
       await js("window.__ui.openSub('share')"); await wait(500);
       await js("document.querySelector('#subpage [data-k=share]').click()"); await wait(1200);
