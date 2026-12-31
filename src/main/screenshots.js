@@ -241,13 +241,16 @@ async function run({ usage, win, engine, store, dir, pushData, app }) {
       await js("window.__ui.go('settings')"); await wait(400); await shot('29-settings-tools');
       await js("window.__ui.openSub('share')"); await wait(500);
       await js("document.querySelector('#subpage [data-k=share]').click()"); await wait(1200);
-      await js("document.querySelector('#subpage [data-k=shareAuth]').click()"); await wait(1500);
+      await js("document.querySelector('#subpage [data-k=shareAuth]').click()");
+      for (let i = 0; i < 25; i++) { await wait(400); if (store.settings.sharePass && await js(`(document.querySelector('#shareBox') || { innerText: '' }).innerText.includes(${JSON.stringify(store.settings.sharePass)})`)) break; }
+      await wait(300);
       const sh = await js("(() => { const b = document.querySelector('#shareBox'); return { text: b.innerText, qr: !!b.querySelector('.qr-box img'), rows: b.querySelectorAll('.share-kv .kv').length }; })()");
       const info = await js("window.api.invoke('share:info')");
       checks.sharePage = store.settings.share === true && /^[a-z0-9]{8}$/.test(store.settings.sharePass) && info.on && info.auth && info.port === 10810 && (!info.addrs.length || (sh.qr && sh.rows === 4 && sh.text.includes(store.settings.sharePass) && sh.text.includes(info.addrs[0].address) && /^socks:\/\/.+@/.test(info.link)));
       if (!checks.sharePage) console.log('share', JSON.stringify({ sh, info: Object.assign({}, info, { qr: !!info.qr }) }));
       await shot('30-share');
-      await js("document.querySelector('#subpage [data-k=share]').click()"); await wait(900);
+      await js("document.querySelector('#subpage [data-k=share]').click()");
+      for (let i = 0; i < 25; i++) { await wait(300); if (store.settings.share === false && (await js("(document.querySelector('#shareBox') || { innerText: 'x' }).innerText.trim()")) === '') break; }
       checks.shareOff = store.settings.share === false && (await js("document.querySelector('#shareBox').innerText.trim()")) === '';
       // ---- leak test page: needs a connection; results are drawn for every verdict
       await js("window.__ui.openSub('leak')"); await wait(500);
