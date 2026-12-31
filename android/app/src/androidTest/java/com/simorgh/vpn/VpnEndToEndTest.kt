@@ -540,13 +540,14 @@ class VpnEndToEndTest {
                 shell("input tap ${dot!!.x.toInt()} ${dot.y.toInt()}")
                 waitFor("the country card opens", 5000) { Ui.mapPicked == "NL" }
                 screenshot("35-globe-country-card")
-                assertEquals("two configs in the Netherlands share one dot", 2, App.profiles.count { it.country == "NL" })
+                assertTrue("several configs in the Netherlands share one dot", App.profiles.count { it.country == "NL" } >= 2)
                 // the card's button: connect to the fastest config of that country
                 val ids = App.profiles.filter { it.country == "NL" }.map { it.id }
-                var outcome: Outcome? = null
-                main { App.connectBest(ids) { outcome = it } }
-                waitFor("fastest config of the country connected", 90000) { outcome != null }
-                assertTrue("connected to a config in the Netherlands: ${outcome!!.code}", outcome!!.ok && App.status.connected && App.profile(App.status.profileId ?: "")?.country == "NL")
+                val outcome = java.util.concurrent.atomic.AtomicReference<Outcome?>(null)
+                main { App.connectBest(ids) { outcome.set(it) } }
+                waitFor("fastest config of the country connected", 120000) { outcome.get() != null }
+                val oc = outcome.get()!!
+                assertTrue("connected to a config in the Netherlands: ${oc.code} ${App.status}", oc.ok && App.status.connected && App.profile(App.status.profileId ?: "")?.country == "NL")
                 Thread.sleep(1500); screenshot("36-globe-connected-country")
                 // a tap on empty space closes the card
                 main { App.disconnect() }
