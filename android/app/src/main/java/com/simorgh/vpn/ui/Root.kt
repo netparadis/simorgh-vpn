@@ -100,6 +100,10 @@ object Ui {
     @Volatile var powerBounds: Rect = Rect.Zero
     /** Window bounds of the whole connect slider. */
     @Volatile var sliderBounds: Rect = Rect.Zero
+    /** The globe, for the end-to-end test: where a country's dot is on screen, the longitude facing the viewer, the open card. */
+    @Volatile var mapLocate: ((String) -> androidx.compose.ui.geometry.Offset?)? = null
+    @Volatile var mapLon = 0f
+    @Volatile var mapPicked: String? = null
     /** How far the settings list is scrolled; read by the end-to-end test. */
     @Volatile var settingsScroll = 0
     /** Id of the config open in the field-by-field editor. */
@@ -154,6 +158,8 @@ fun Root() {
                             "usage" -> UsageScreen()
                             "logs" -> LogsScreen()
                             "conns" -> ConnectionsScreen()
+                            "share" -> ShareScreen()
+                            "leak" -> LeakScreen()
                             "about" -> AboutScreen()
                             "split" -> SplitScreen()
                             "edit" -> EditConfigScreen()

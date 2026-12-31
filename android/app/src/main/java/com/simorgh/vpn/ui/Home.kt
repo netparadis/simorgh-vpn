@@ -32,6 +32,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -93,7 +97,8 @@ fun HomeScreen() {
     val bg = pal.bg
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxHeight < 700.dp
-        WorldMap(Modifier.fillMaxSize(), selected = sel?.country, state = st.state, others = others, animate = animate, topSafe = { bandTop.floatValue }, bottomSafe = { bandBottom.floatValue }, pinScale = if (compact) 0.78f else 1f)
+        WorldMap(Modifier.fillMaxSize(), selected = sel?.country, state = st.state, others = others, animate = animate, topSafe = { bandTop.floatValue }, bottomSafe = { bandBottom.floatValue }, pinScale = if (compact) 0.78f else 1f,
+            card = { code, close -> CountryCard(code, close) })
         // the map fades out behind the lower half, so the texts there stay readable
         Canvas(Modifier.fillMaxSize()) {
             val y = bandBottom.floatValue
@@ -329,5 +334,39 @@ private fun Sparkline(values: FloatArray, color: Color, modifier: Modifier) {
         val area = Path().apply { addPath(line); lineTo(w, base); lineTo(x0, base); close() }
         drawPath(area, Brush.verticalGradient(listOf(color.copy(alpha = 0.28f), Color.Transparent)))
         drawPath(line, color, style = Stroke(1.6f.dp.toPx(), cap = StrokeCap.Round))
+    }
+}
+
+/** The small card of one country on the globe: how many configs, the best ping, and a button for the fastest one. */
+@Composable
+private fun CountryCard(code: String, close: () -> Unit) {
+    val lang = LocalLang.current
+    val st = App.status
+    val list = App.profiles.filter { it.country == code && it.supported }
+    val best = list.mapNotNull { App.pings[it.id] }.filter { it > 0 }.minOrNull()
+    val here = st.connected && list.any { it.id == st.profileId }
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        Modifier.shadow(10.dp, shape).clip(shape).background(pal.surface).border(1.dp, pal.line, shape).pointerInput(Unit) { detectTapGestures { } }.padding(start = 12.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Flag(code, 30.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.widthIn(max = 150.dp)) {
+            Txt(Geo.displayName(code, lang), size = 13.sp, weight = FontWeight.SemiBold, maxLines = 1)
+            val meta = Strings.get("map_configs", lang).replace("{n}", Fmt.int(list.size.toLong(), lang)) + (if (best != null) "  ·  " + Fmt.isolate(Fmt.int(best.toLong(), lang) + " ms") else "")
+            Txt(meta, size = 11.sp, color = pal.muted, maxLines = 1)
+        }
+        Spacer(Modifier.width(10.dp))
+        if (here) Chip(tr("connected"), pal.greenText, pal.greenSoft)
+        else Btn(tr("map_connect"), {
+            App.connectBest(list.map { it.id }) { r ->
+                when {
+                    r.ok -> { Toasts.show(Strings.get("best_done", lang).replace("{name}", r.detail).replace("{ms}", Fmt.int(r.count.toLong(), lang)), "ok"); close() }
+                    r.code == "NONE_WORKING" -> Toasts.show(Strings.get("best_none", lang), "error")
+                    else -> { }
+                }
+            }
+        }, height = 34.dp, loading = App.bestRunning, enabled = list.isNotEmpty() && !st.busy)
     }
 }

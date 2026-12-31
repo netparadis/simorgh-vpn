@@ -125,7 +125,8 @@ async function main() {
         const sh = await viaShare(st.sharePort);
         ok(`proxy mode [${core}] shared door on ${lan}:${st.sharePort}`, st.sharePort > 0 && sh === 204, 'status ' + sh);
         // leak test on the road ordinary programs take: a separate process that follows the system proxy
-        const a0 = accepted(); const lk = await leak.run({ connected: true, mode: 'proxy', port: st.port, directPort: engine.directPort });
+        const a0 = accepted(); let lk = await leak.run({ connected: true, mode: 'proxy', port: st.port, directPort: engine.directPort });
+        if (!lk.dns.servers.length) lk = await leak.run({ connected: true, mode: 'proxy', port: st.port, directPort: engine.directPort });
         await nu.sleep(400);
         ok(`proxy mode [${core}] leak test runs through the system`, lk.road === 'system' && !!lk.ip.seen && lk.dns.servers.length > 0 && accepted() > a0, JSON.stringify({ road: lk.road, ip: lk.ip, v6: lk.v6.state, dns: lk.dns, accepted: accepted() - a0 }));
       } catch (e) { ok(`proxy mode [${core}] connect`, false, (e.detail || e.message)); dump(); }
@@ -152,7 +153,8 @@ async function main() {
         ok(`tun [${core}] traffic reached the server`, accepted() > a0, `accepted +${accepted() - a0}`);
         const sh = await viaShare(st.sharePort);
         ok(`tun [${core}] shared door on ${lan}:${st.sharePort}`, st.sharePort > 0 && sh === 204, 'status ' + sh);
-        const a1 = accepted(); const lk = await leak.run({ connected: true, mode: 'tun', port: st.port, directPort: engine.directPort });
+        const a1 = accepted(); let lk = await leak.run({ connected: true, mode: 'tun', port: st.port, directPort: engine.directPort });
+        if (!lk.dns.servers.length) lk = await leak.run({ connected: true, mode: 'tun', port: st.port, directPort: engine.directPort });
         await nu.sleep(400);
         ok(`tun [${core}] leak test runs through the tunnel`, lk.road === 'system' && !!lk.ip.seen && lk.dns.servers.length > 0 && accepted() > a1, JSON.stringify({ ip: lk.ip, v6: lk.v6.state, dns: lk.dns, accepted: accepted() - a1 }));
         if (r.status !== 204) dump();

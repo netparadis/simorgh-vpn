@@ -505,6 +505,86 @@ object App {
         return best
     }
 
+    // ---------------------------------------------------------------- sharing with other devices
+    private var pendingShare = 0
+    /** The port of the shared door of the running connection (0 = none). */
+    val sharePort: Int get() = if (status.connected && settings.b("share")) pendingShare else 0
+
+    private fun portFree(port: Int): Boolean = try { java.net.ServerSocket(port).use { true } } catch (_: Exception) { false }
+
+    /** Addresses other devices on the same network (or this phone's hotspot) can reach, the most likely first. */
+    fun shareAddresses(): List<String> = try {
+        val list = ArrayList<Pair<String, String>>()
+        for (nif in java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+            if (!nif.isUp || nif.isLoopback) continue
+            for (a in java.util.Collections.list(nif.inetAddresses)) if (a is java.net.Inet4Address) list.add(nif.name to (a.hostAddress ?: ""))
+        }
+        com.simorgh.vpn.core.Share.rank(list)
+    } catch (_: Throwable) { emptyList() }
+
+    fun setShare(on: Boolean) = setSettings(mapOf("share" to on))
+    fun setShareAuth(on: Boolean) {
+        val patch = HashMap<String, Any?>(); patch["shareAuth"] = on
+        if (on && settings.s("sharePass").isEmpty()) patch["sharePass"] = com.simorgh.vpn.core.Share.newPassword()
+        setSettings(patch)
+    }
+    fun newSharePassword() = setSettings(mapOf("sharePass" to com.simorgh.vpn.core.Share.newPassword()))
+    fun setSharePort(port: Int): Boolean { if (port !in 1024..65000) return false; setSettings(mapOf("sharePort" to port)); return true }
+    fun shareLink(host: String): String = com.simorgh.vpn.core.Share.link(host, if (sharePort > 0) sharePort else settings.i("sharePort"), if (settings.b("shareAuth")) settings.s("shareUser").ifEmpty { "paradis" } else "", if (settings.b("shareAuth")) settings.s("sharePass") else "")
+
+    // ---------------------------------------------------------------- leak test
+    class LeakState(val running: Boolean = false, val result: JObj? = null, val failed: Boolean = false)
+    var leak by mutableStateOf(LeakState())
+        private set
+
+    /** This device's own global IPv6 addresses: what a leak would show. */
+    private fun localV6(): JArr {
+        val out = JArr()
+        try {
+            for (nif in java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+                if (!nif.isUp || nif.isLoopback || nif.name.startsWith("tun")) continue
+                for (a in java.util.Collections.list(nif.inetAddresses)) if (a is java.net.Inet6Address && !a.isLinkLocalAddress && !a.isSiteLocalAddress && !a.isLoopbackAddress) {
+                    val h = (a.hostAddress ?: "").substringBefore('%').lowercase()
+                    if (h.startsWith("2") || h.startsWith("3")) out.add(h)
+                }
+            }
+        } catch (_: Throwable) { }
+        return out
+    }
+
+    /**
+     * Measures what the outside world sees. This app itself is kept out of the VPN, so its own requests show the
+     * real address; requests through the tunnel's local door take the same road the other apps' traffic takes.
+     */
+    fun runLeak() {
+        if (leak.running) return
+        if (!status.connected) { leak = LeakState(failed = true); return }
+        leak = LeakState(running = true)
+        val port = status.port
+        scope.launch {
+            val r = try {
+                withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        fun first(urls: List<String>, via: Int, parse: (String) -> Any?): Any? { for (u in urls) { try { val x = Net.http(u, via, 7000); if (x.status == 200) { val v = parse(x.body); if (v != null) return v } } catch (_: Throwable) { } }; return null }
+                        val v4 = listOf("http://ip-api.com/json/?fields=status,country,countryCode,query", "https://api.ipify.org", "https://ipv4.icanhazip.com")
+                        val v6 = listOf("https://api6.ipify.org", "https://ipv6.icanhazip.com")
+                        fun dnsUrl() = "http://" + LinkParser.newId().replace("-", "") + java.lang.Long.toHexString(System.nanoTime()) + ".edns.ip-api.com/json"
+                        val real = async { first(v4, 0) { com.simorgh.vpn.core.Leak.parseV4(it) } }
+                        val seen = async { first(v4, port) { com.simorgh.vpn.core.Leak.parseV4(it) } }
+                        val seen6 = async { first(v6, port) { com.simorgh.vpn.core.Leak.parseV6(it) } }
+                        val d1 = async { first(listOf(dnsUrl()), port) { com.simorgh.vpn.core.Leak.parseDns(it) } }
+                        val d2 = async { first(listOf(dnsUrl()), port) { com.simorgh.vpn.core.Leak.parseDns(it) } }
+                        val m = jobj("real" to real.await(), "seen" to seen.await(), "seenV6" to seen6.await(), "localV6" to localV6(), "dns" to JArr(listOf(d1.await(), d2.await()).filterNotNull()))
+                        com.simorgh.vpn.core.Leak.judge(m)
+                    }
+                }
+            } catch (e: Throwable) { Logs.add("app", "leak test failed: $e"); null }
+            if (r != null) Logs.add("app", "leak test: address ${r.o("ip")?.s("state")}, IPv6 ${r.o("v6")?.s("state")}, DNS ${r.o("dns")?.s("state")}")
+            leak = LeakState(result = r, failed = r == null)
+        }
+    }
+    fun clearLeak() { if (!leak.running) leak = LeakState() }
+
     // ---------------------------------------------------------------- connection list
     private val connLog = ConnLog()
     private var apiPort = 0
@@ -694,15 +774,15 @@ object App {
         return s
     }
 
-    private fun buildConfig(p: JObj, s: JObj, core: String, mixed: Int, relay: Int, front: JObj?, relay2: Int): JObj {
+    private fun buildConfig(p: JObj, s: JObj, core: String, mixed: Int, relay: Int, front: JObj?, relay2: Int, share: JObj? = null): JObj {
         if (core == "xray") {
             // naming the sites in the connection list needs Xray's more detailed log
             val xs = if (s.b("connNames") && s.s("logLevel") != "debug") JObj(s).also { it["logLevel"] = "info" } else s
-            return XrayConfig.build(p, xs, XrayConfig.Options(mixedPort = mixed, relayPort = relay, listen = "127.0.0.1", dnsHijack = true, front = front, relayPort2 = relay2))
+            return XrayConfig.build(p, xs, XrayConfig.Options(mixedPort = mixed, relayPort = relay, listen = "127.0.0.1", dnsHijack = true, front = front, relayPort2 = relay2, share = share))
         }
         val dir = File(Cores.geoDir(ctx), "rule-sets")
         return SingboxConfig.build(p, s, SingboxConfig.Options(mixedPort = mixed, ruleSetDir = dir.absolutePath, haveSet = { File(dir, "$it.srs").exists() }, serverDomains = listOf((front ?: p).s("address")), listen = "127.0.0.1", noAutoDetect = true,
-            front = front, apiPort = apiPort, apiSecret = apiSecret))
+            front = front, apiPort = apiPort, apiSecret = apiSecret, share = share))
     }
 
     fun toggle() {
@@ -765,7 +845,10 @@ object App {
             apiPort = Net.freePort()
             apiSecret = LinkParser.newId()
             connLog.reset()
-            val cfg = withContext(Dispatchers.Default) { Json.str(buildConfig(p, s, pick.core, mixed, relay, front, relay2)) }
+            // sharing with other devices: its own door, on the wanted port when that is free
+            val shareOpt = if (s.b("share")) com.simorgh.vpn.core.Share.option(s, s.i("sharePort").let { want -> if (want in 1024..65000 && want != mixed && portFree(want)) want else Net.freePort() }) else null
+            pendingShare = shareOpt?.i("port") ?: 0
+            val cfg = withContext(Dispatchers.Default) { Json.str(buildConfig(p, s, pick.core, mixed, relay, front, relay2, shareOpt)) }
             if (my != opId) return false
             val apps = JSONArray()
             for (a in s.a("splitApps") ?: JArr()) { val pkg = (a as? Map<*, *>)?.get("pkg")?.toString() ?: (a as? String); if (!pkg.isNullOrEmpty()) apps.put(pkg) }

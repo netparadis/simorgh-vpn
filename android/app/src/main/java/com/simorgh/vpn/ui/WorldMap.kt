@@ -1,17 +1,26 @@
 package com.simorgh.vpn.ui
 
 import android.content.Context
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -28,6 +37,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -35,6 +47,8 @@ import com.simorgh.vpn.core.Geo
 import com.simorgh.vpn.core.Json
 import com.simorgh.vpn.core.a
 import com.simorgh.vpn.core.d
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -148,16 +162,21 @@ private fun globe(w: Float, h: Float, d: Float, lon: Float, lat: Float, you: Flo
  * @param others country codes of the other configs, shown as quiet dots
  * @param topSafe / bottomSafe window y (px) of the band that is free of other content; read while drawing
  * @param pinScale size of the flag pin (smaller on short screens)
+ * @param card what to show for a country the user tapped (one dot per country); it is placed next to that dot
+ *
+ * The globe can be turned by dragging. It stays where the user left it for a while, then turns back to the route.
  */
 @Composable
-fun WorldMap(modifier: Modifier, selected: String?, state: String, others: Set<String>, animate: Boolean, topSafe: () -> Float, bottomSafe: () -> Float, pinScale: Float = 1f) {
+fun WorldMap(modifier: Modifier, selected: String?, state: String, others: Set<String>, animate: Boolean, topSafe: () -> Float, bottomSafe: () -> Float, pinScale: Float = 1f,
+    card: (@Composable (code: String, close: () -> Unit) -> Unit)? = null) {
     val ctx = LocalContext.current
     val c = pal
     val dots = remember { MapData.dots(ctx) }
     val you = remember { floatArrayOf(35.7f, 51.4f) }
     val sel = remember(selected) { Geo.position(selected)?.let { floatArrayOf(it[0].toFloat(), it[1].toFloat()) } }
     val flag = remember(selected) { Flags.get(ctx, selected) }
-    val pins = remember(others, selected) { others.filter { it != selected }.mapNotNull { Geo.position(it) }.map { floatArrayOf(it[0].toFloat(), it[1].toFloat()) } }
+    val pinCodes = remember(others, selected) { others.filter { it != selected && Geo.position(it) != null }.sorted() }
+    val pins = remember(pinCodes) { pinCodes.map { Geo.position(it)!! }.map { floatArrayOf(it[0].toFloat(), it[1].toFloat()) } }
 
     // the globe turns so that the middle of the route faces the viewer, seen slightly from above
     val b = sel ?: you
@@ -166,12 +185,81 @@ fun WorldMap(modifier: Modifier, selected: String?, state: String, others: Set<S
     if (dLon < -180) dLon += 360
     val spec = tween<Float>(if (animate) 900 else 0)
     // these are read only inside the draw blocks, so animation frames redraw without recomposing
-    val vLon = animateFloatAsState(you[1] + dLon / 2, spec, label = "lon")
-    val vLat = animateFloatAsState(((you[0] + b[0]) / 2 + 10f).coerceIn(-60f, 62f), spec, label = "lat")
+    val targetLon = you[1] + dLon / 2
+    val targetLat = ((you[0] + b[0]) / 2 + 10f).coerceIn(-60f, 62f)
+    val vLon = remember { Animatable(targetLon) }
+    val vLat = remember { Animatable(targetLat) }
+    val scope = rememberCoroutineScope()
+    val dens = androidx.compose.ui.platform.LocalDensity.current.density
+    var picked by remember { mutableStateOf<String?>(null) }
+    // when the user last moved the globe by hand (0 = it follows the route)
+    var touched by remember { mutableLongStateOf(0L) }
+    /** the same place on the sphere, written as the longitude nearest to where the globe is now (no long way round) */
+    fun near(lon: Float): Float { var x = lon; val cur = vLon.value; while (x - cur > 180f) x -= 360f; while (x - cur < -180f) x += 360f; return x }
+    suspend fun turnTo(lon: Float, lat: Float) { kotlinx.coroutines.coroutineScope { launch { vLon.animateTo(near(lon), spec) }; vLat.animateTo(lat, spec) } }
+    // a new route brings the globe back to it
+    LaunchedEffect(targetLon, targetLat) { picked = null; touched = 0L; turnTo(targetLon, targetLat) }
+    // left alone for a while (and no card open): turn back to the route
+    LaunchedEffect(touched, picked) { if (touched != 0L && picked == null) { delay(12000); touched = 0L; turnTo(targetLon, targetLat) } }
+    LaunchedEffect(Unit) { androidx.compose.runtime.snapshotFlow { vLon.value to picked }.collect { Ui.mapLon = it.first; Ui.mapPicked = it.second } }
+    val selNow = rememberUpdatedState(sel)
+    val selCode = rememberUpdatedState(selected)
+    val pinsNow = rememberUpdatedState(pins)
+    val codesNow = rememberUpdatedState(pinCodes)
+    val canPick = rememberUpdatedState(card != null)
     val still = remember { mutableFloatStateOf(0.35f) }
     val clock: State<Float> = if (animate) rememberInfiniteTransition(label = "map").animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart), label = "t") else still
 
-    Box(modifier) {
+    Box(modifier.pointerInput(Unit) {
+        detectDragGestures(onDragStart = { touched = System.nanoTime() }) { change, drag ->
+            change.consume()
+            val g = globe(size.width.toFloat(), size.height.toFloat(), density, vLon.value, vLat.value, you, selNow.value, topSafe(), bottomSafe(), 92 * pinScale * density)
+            // the surface follows the finger
+            val k = 57.2958f / g.r
+            val lon = vLon.value - drag.x * k
+            val lat = (vLat.value + drag.y * k).coerceIn(-70f, 70f)
+            scope.launch { vLon.snapTo(lon); vLat.snapTo(lat) }
+            touched = System.nanoTime()
+        }
+    }.pointerInput(Unit) {
+        detectTapGestures { pos ->
+            if (!canPick.value) return@detectTapGestures
+            val d = density
+            val g = globe(size.width.toFloat(), size.height.toFloat(), d, vLon.value, vLat.value, you, selNow.value, topSafe(), bottomSafe(), 92 * pinScale * d)
+            var best: String? = null
+            var bestD = 24 * d
+            for ((i, p) in pinsNow.value.withIndex()) {
+                val v = g.vec(p[0], p[1])
+                if (v[2] <= 0.05f) continue
+                val dist = (g.screen(v) - pos).getDistance()
+                if (dist < bestD) { bestD = dist; best = codesNow.value[i] }
+            }
+            // the chosen country: its dot on the ground or the flag above it
+            val s0 = selNow.value
+            if (s0 != null && selCode.value != null) {
+                val v = g.vec(s0[0], s0[1])
+                if (v[2] > 0.05f) {
+                    val pt = g.screen(v)
+                    val head = Offset(pt.x, pt.y - (46 + 17) * d * pinScale)
+                    val dist = min((pt - pos).getDistance(), (head - pos).getDistance() - 8 * d)
+                    if (dist < bestD) { bestD = dist; best = selCode.value }
+                }
+            }
+            picked = best
+            if (best != null) {
+                touched = System.nanoTime()
+                Geo.position(best)?.let { ll -> scope.launch { turnTo(ll[1].toFloat(), (ll[0].toFloat() + 10f).coerceIn(-60f, 62f)) } }
+            }
+        }
+    }.onSizeChanged { box ->
+        Ui.mapLocate = { code ->
+            Geo.position(code)?.let { ll ->
+                val g = globe(box.width.toFloat(), box.height.toFloat(), dens, vLon.value, vLat.value, you, selNow.value, topSafe(), bottomSafe(), 92 * pinScale * dens)
+                val v = g.vec(ll[0].toFloat(), ll[1].toFloat())
+                if (v[2] > 0.05f) g.screen(v) else null
+            }
+        }
+    }) {
         // the sphere and its land dots: redrawn only while the globe turns
         Canvas(Modifier.fillMaxSize()) {
             val d = density
@@ -238,6 +326,26 @@ fun WorldMap(modifier: Modifier, selected: String?, state: String, others: Set<S
             drawOval(blue.copy(alpha = (1 - pulse) * 0.7f), topLeft = Offset(youPt.x - (6 + pulse * 18) * d, youPt.y - (6 + pulse * 18) * 0.6f * d), size = Size((6 + pulse * 18) * 2 * d, (6 + pulse * 18) * 1.2f * d), style = Stroke(1.5f * d))
             drawCircle(Color.White, 6.5f * d, youPt)
             drawCircle(blue, 4.2f * d, youPt)
+        }
+        // the card of the country the user tapped, kept next to its dot while the globe moves
+        val code = picked
+        val where = remember(code) { Geo.position(code)?.let { floatArrayOf(it[0].toFloat(), it[1].toFloat()) } }
+        if (code != null && where != null && card != null) {
+            Box(Modifier.layout { m, cons ->
+                val p = m.measure(cons.copy(minWidth = 0, minHeight = 0))
+                layout(cons.maxWidth, cons.maxHeight) {
+                    val d = density
+                    val w = cons.maxWidth.toFloat()
+                    val g = globe(w, cons.maxHeight.toFloat(), d, vLon.value, vLat.value, you, selNow.value, topSafe(), bottomSafe(), 92 * pinScale * d)
+                    val pt = g.screen(g.vec(where[0], where[1]))
+                    val x = (pt.x - p.width / 2f).coerceIn(8 * d, max(8 * d, w - p.width - 8 * d))
+                    // above the dot; below it for the chosen country (its flag stands above) or when there is no room
+                    val top = topSafe()
+                    var y = pt.y - p.height - 14 * d
+                    if (code == selCode.value || y < top) y = pt.y + 14 * d
+                    p.place(x.roundToInt(), y.roundToInt())
+                }
+            }) { card(code) { picked = null } }
         }
     }
 }

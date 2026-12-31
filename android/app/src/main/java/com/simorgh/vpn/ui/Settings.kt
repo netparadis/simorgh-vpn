@@ -227,6 +227,11 @@ fun SettingsScreen() {
                 Tool(R.drawable.ic_l_activity, tr("conns"), tr("tool_conns_sub"), pal.primary, pal.primarySoft, Modifier.weight(1f)) { Nav.open("conns") }
                 Tool(R.drawable.ic_l_chart_no_axes_column, tr("usage_title"), tr("tool_usage_sub"), pal.primary, pal.primarySoft, Modifier.weight(1f)) { Nav.open("usage") }
             }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Tool(R.drawable.ic_l_share_2, tr("share_title"), tr(if (s.b("share")) "on" else "tool_share_sub"), pal.greenText, pal.greenSoft, Modifier.weight(1f)) { Nav.open("share") }
+                Tool(R.drawable.ic_l_shield_check, tr("leak_title"), tr("tool_leak_sub"), pal.primary, pal.primarySoft, Modifier.weight(1f)) { Nav.open("leak") }
+            }
             Group(tr("group_traffic")) {
                 val n = (s.a("splitApps") ?: JArr()).size
                 NavRow(R.drawable.ic_l_split, tr("split_title"), tr("split_sub"), value = when (s.s("splitMode")) {

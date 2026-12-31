@@ -454,6 +454,92 @@ class VpnEndToEndTest {
             assertTrue("chain removed", runOnMain { App.setVia(hop, "") }.ok && App.profile(hop)!!.via == null)
             main { App.delete(listOf(hop)) }
 
+            // ---- sharing with other devices, and the leak test, with both cores
+            for (core in listOf("xray", "singbox")) {
+                val withPass = core == "singbox"
+                main { App.setSettings(mapOf("core" to core)); App.setShare(true); App.setShareAuth(withPass); App.connect(p.id) }
+                waitFor("[share/$core] connected with the shared door open", 60000) { App.status.connected && App.status.core == core && App.sharePort > 0 }
+                Thread.sleep(1200)
+                val addr = App.shareAddresses().firstOrNull() ?: "127.0.0.1"
+                val port = App.sharePort
+                fun via(auth: String?): Int = try {
+                    val c = java.net.URL("http://www.gstatic.com/generate_204").openConnection(java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress(addr, port))) as java.net.HttpURLConnection
+                    c.connectTimeout = 8000; c.readTimeout = 8000
+                    if (auth != null) c.setRequestProperty("Proxy-Authorization", "Basic " + android.util.Base64.encodeToString(auth.toByteArray(), android.util.Base64.NO_WRAP))
+                    val code = c.responseCode; c.disconnect(); code
+                } catch (e: Throwable) { Logs.add("app", "share request: $e"); -1 }
+                val pass = App.settings.s("sharePass")
+                val open = via(null); val right = if (withPass) via("paradis:$pass") else 204; val wrong = if (withPass) via("paradis:nope") else 407
+                Logs.add("app", "share [$core] on $addr:$port -> without password $open, right $right, wrong $wrong; addresses ${App.shareAddresses()}")
+                if (withPass) {
+                    assertTrue("[share/$core] a password was made", Regex("^[a-z0-9]{8}$").matches(pass))
+                    assertTrue("[share/$core] no password, no entry: $open", open != 204)
+                    assertTrue("[share/$core] wrong password refused: $wrong", wrong != 204)
+                    assertEquals("[share/$core] right password\n" + Logs.tail("core", 10), 204, right)
+                } else assertEquals("[share/$core] another device reaches the internet through $addr:$port\n" + Logs.tail("core", 10), 204, open)
+                val shared = com.simorgh.vpn.core.LinkParser.parseLink(App.shareLink(addr))
+                assertEquals("[share/$core] QR link", listOf("socks", addr, port, if (withPass) "paradis" else ""), listOf(shared.s("protocol"), shared.s("address"), (shared["port"] as Number).toInt(), shared.s("username")))
+                assertTrue("[share/$core] the phone's own apps still go through the VPN", fetch().contains(" 204"))
+                main { Nav.go("settings"); Nav.open("share") }; screenshot("32-share-$core")
+                // leak test: here the "server" is this very device, so the address seen from outside must be reported as the real one
+                main { Nav.back(); Nav.open("leak"); App.runLeak() }
+                Thread.sleep(400); screenshot("33-leak-running")
+                waitFor("[leak/$core] finished", 60000) { !App.leak.running }
+                if (((App.leak.result?.get("dns") as? Map<*, *>)?.get("servers") as? List<*>).isNullOrEmpty()) { main { App.runLeak() }; Thread.sleep(300); waitFor("[leak/$core] second run finished", 60000) { !App.leak.running } }
+                val lr = App.leak.result
+                Logs.add("app", "leak [$core]: " + (lr?.let { com.simorgh.vpn.core.Json.str(it) } ?: "null"))
+                assertNotNull("[leak/$core] a result", lr)
+                val lip = lr!!["ip"] as Map<*, *>; val ldns = lr["dns"] as Map<*, *>
+                assertTrue("[leak/$core] the address seen through the tunnel was measured: $lip", lip["seen"].toString().isNotEmpty())
+                assertEquals("[leak/$core] the real address was measured outside the tunnel and compared: $lip", "leak", lip["state"])
+                assertTrue("[leak/$core] DNS resolvers found: $ldns", (ldns["servers"] as List<*>).isNotEmpty())
+                screenshot("33-leak-$core")
+                main { Nav.go("home"); App.disconnect() }
+                waitFor("[share/$core] disconnected", 15000) { App.status.state == "disconnected" && SimorghVpnService.state == "idle" }
+                assertEquals("[share/$core] door closed", 0, App.sharePort)
+            }
+            main { App.setShare(false); App.setShareAuth(false); App.setSettings(mapOf("core" to "auto")); App.clearLeak() }
+            main { Nav.go("settings"); Nav.open("leak") }; screenshot("33b-leak-needs-connection"); main { Nav.go("home") }
+
+            // ---- the globe: a finger turns it, a tap on a country's dot opens its card, the card connects to the fastest config there
+            run {
+                val nl = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.importText("vless://$uuid@127.0.0.1:$serverPort?type=ws&path=%2Fws#Netherlands%20A\nvless://$uuid@127.0.0.1:$serverPort?type=ws&path=%2Fws&host=b.example.com#Netherlands%20B\ntrojan://x@192.0.2.9:443#Japan%20X") }
+                assertEquals("globe configs imported", 3, nl.added)
+                main { App.select(p.id); Nav.go("home") }
+                Thread.sleep(2500)
+                val lon0 = Ui.mapLon
+                val dm = ctx.resources.displayMetrics
+                val y = (dm.heightPixels * 0.30f).toInt()
+                shell("input swipe ${(dm.widthPixels * 0.75f).toInt()} $y ${(dm.widthPixels * 0.30f).toInt()} $y 500")
+                Thread.sleep(900)
+                assertTrue("the globe turns with the finger ($lon0 -> ${Ui.mapLon})", Ui.mapLon - lon0 > 15f)
+                assertEquals("turning is not a tap", null, Ui.mapPicked)
+                screenshot("34-globe-turned")
+                val held = Ui.mapLon
+                Thread.sleep(2500)
+                assertTrue("the globe stays where it was left", kotlin.math.abs(Ui.mapLon - held) < 1f)
+                // bring it back and tap the dot of the Netherlands
+                shell("input swipe ${(dm.widthPixels * 0.30f).toInt()} $y ${(dm.widthPixels * 0.75f).toInt()} $y 500")
+                Thread.sleep(900)
+                val dot = Ui.mapLocate?.invoke("NL")
+                assertNotNull("the Netherlands is on the visible side", dot)
+                shell("input tap ${dot!!.x.toInt()} ${dot.y.toInt()}")
+                waitFor("the country card opens", 5000) { Ui.mapPicked == "NL" }
+                screenshot("35-globe-country-card")
+                assertEquals("one dot per country, whatever the number of configs", 3, App.profiles.mapNotNull { it.country }.toSet().size)
+                // the card's button: connect to the fastest config of that country
+                val ids = App.profiles.filter { it.country == "NL" }.map { it.id }
+                var outcome: Outcome? = null
+                main { App.connectBest(ids) { outcome = it } }
+                waitFor("fastest config of the country connected", 90000) { outcome != null }
+                assertTrue("connected to a config in the Netherlands: ${outcome!!.code}", outcome!!.ok && App.status.connected && App.profile(App.status.profileId ?: "")?.country == "NL")
+                Thread.sleep(1500); screenshot("36-globe-connected-country")
+                // a tap on empty space closes the card
+                main { App.disconnect() }
+                waitFor("globe: disconnected", 15000) { App.status.state == "disconnected" && SimorghVpnService.state == "idle" }
+                main { App.delete(App.profiles.filter { it.name.startsWith("Netherlands") || it.name.startsWith("Japan") }.map { it.id }); App.select(p.id) }
+            }
+
             // ---- a Clash config
             val clash = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.importText("proxies:\n  - {name: Clash One, type: trojan, server: c1.example.com, port: 443, password: x}\n  - name: Clash Two\n    type: hysteria2\n    server: c2.example.com\n    port: 8443\n    password: y\n") }
             assertEquals("Clash configs imported", 2, clash.added)

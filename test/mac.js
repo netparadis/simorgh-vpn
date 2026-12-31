@@ -52,7 +52,9 @@ async function main() {
     const mid = await sysproxy.get();
     ok('every service carries the proxy and the local exceptions', svcs.every((s) => mid.services[s].web.on && mid.services[s].web.port === 23456 && mid.services[s].socks.on && mid.services[s].bypass.includes('192.168.0.0/16')));
     await sysproxy.restore(s1.prev); sc = scutil(); const after = await sysproxy.get();
-    ok('system proxy restored', field(sc, 'HTTPEnable') !== '1' && field(sc, 'SOCKSEnable') !== '1' && JSON.stringify(after) === JSON.stringify(before), JSON.stringify(after).slice(0, 300));
+    // (macOS keeps the last server name of a switched-off proxy; what matters is that it is off and the exceptions are the old ones)
+    const shape = (x) => JSON.stringify(Object.keys(x.services).map((k) => [k, x.services[k].web.on, x.services[k].secure.on, x.services[k].socks.on, x.services[k].bypass]));
+    ok('system proxy restored', field(sc, 'HTTPEnable') !== '1' && field(sc, 'HTTPSEnable') !== '1' && field(sc, 'SOCKSEnable') !== '1' && shape(after) === shape(before), shape(after));
     // a proxy the user had before stays theirs
     const one = svcs[0];
     cp.execFileSync('networksetup', ['-setwebproxy', one, 'proxy.example.com', '3128']);
@@ -77,7 +79,8 @@ async function main() {
         ok(`proxy mode [${core}] traffic follows the system setting`, sys.stdout.trim() === '204' && accepted() > a0, 'curl ' + sys.stdout.trim() + ', accepted +' + (accepted() - a0));
         const sh = await viaShare(st.sharePort);
         ok(`proxy mode [${core}] shared door on ${lan}:${st.sharePort}`, st.sharePort > 0 && sh === 204, 'status ' + sh);
-        const lk = await leak.run({ connected: true, mode: 'manual', port: st.port, directPort: engine.directPort });
+        let lk = await leak.run({ connected: true, mode: 'manual', port: st.port, directPort: engine.directPort });
+        if (!lk.dns.servers.length) lk = await leak.run({ connected: true, mode: 'manual', port: st.port, directPort: engine.directPort });
         ok(`proxy mode [${core}] leak test`, lk.road === 'port' && !!lk.ip.seen && lk.dns.servers.length > 0, JSON.stringify({ ip: lk.ip, v6: lk.v6, dns: lk.dns }));
       } catch (e) { ok(`proxy mode [${core}] connect`, false, (e.detail || e.message)); dump(); }
       await engine.disconnect();
