@@ -1,0 +1,37 @@
+name: probe
+on:
+  push:
+    branches: ['probe-**']
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: node test/probe.js
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+          $r = [guid]::NewGuid().ToString('N')
+          try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 8 "http://$r.edns.ip-api.com/json").Content } catch { "ERR $_" }
+          try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 8 "https://api.ipify.org").Content } catch { "ERR $_" }
+          try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 8 "https://api6.ipify.org").Content } catch { "ERR $_" }
+          whoami
+          schtasks /Query /TN "\Microsoft\Windows\Defrag\ScheduledDefrag" /XML | Select-Object -First 5
+      - if: runner.os == 'macOS'
+        run: |
+          sw_vers; uname -m
+          networksetup -listallnetworkservices
+          scutil --proxy
+          S=$(networksetup -listallnetworkservices | sed -n 2p)
+          networksetup -setwebproxy "$S" 127.0.0.1 10808 && networksetup -setsecurewebproxy "$S" 127.0.0.1 10808 && networksetup -setsocksfirewallproxy "$S" 127.0.0.1 10808 && echo SET_OK
+          networksetup -setproxybypassdomains "$S" localhost 127.0.0.1 "*.local" 192.168.0.0/16 && echo BYPASS_OK
+          scutil --proxy
+          networksetup -getwebproxy "$S"
+          networksetup -setwebproxystate "$S" off; networksetup -setsecurewebproxystate "$S" off; networksetup -setsocksfirewallproxystate "$S" off
+          scutil --proxy
+          which iconutil sips hdiutil codesign; arch -x86_64 uname -m || true
