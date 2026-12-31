@@ -22,6 +22,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   const selected = () => profiles().find((p) => p.id === S.data.selectedId) || null;
   const isWin = () => S.data.platform === 'win32';
   const isAnd = () => S.data.platform === 'android';
+  const isMac = () => S.data.platform === 'darwin';
 
   // ---------- helpers ----------
   function flagHtml(code, cls) {
@@ -304,7 +305,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   // ---------- HOME ----------
   function renderHome() {
     $('#v-home').innerHTML = `
-      <canvas id="map"></canvas><div id="mapLabel" class="pill" style="position:absolute;top:0;left:0;z-index:2;height:30px;padding:0 11px;font-size:12px;display:none;pointer-events:none;gap:7px"></div>
+      <canvas id="map"></canvas><div id="mapLabel" class="pill" style="position:absolute;top:0;left:0;z-index:2;height:30px;padding:0 11px;font-size:12px;display:none;pointer-events:none;gap:7px"></div><div id="mapCard" class="map-card"></div>
       <div class="home-top"><div class="brand">${LOGO}<span>${t('appName')}</span></div>
         <div class="top-actions"><button class="icon-btn surface" data-act="theme" id="btnTheme"></button><button class="icon-btn surface" data-act="lang">${window.I18N.lang === 'fa' ? 'EN' : 'فا'}</button></div></div>
       <div class="pill-wrap"><div class="pill" id="pill"></div><div id="ksBanner"></div></div>
@@ -324,8 +325,40 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
         <button class="usage-link rp" data-act="speed">${ic('gauge')}<span>${t('speedTitle')}</span></button></div>
       </div>`;
     S.map = new window.WorldMap($('#map'), $('#mapLabel'));
-    S.map.onPick = (code) => { const list = profiles().filter((p) => p.country === code && p.supported); if (!list.length) return; list.sort((a, b) => ((a.ping > 0 ? a.ping : 9e9) - (b.ping > 0 ? b.ping : 9e9))); selectProfile(list[0].id); };
+    S.map.onPick = (code) => openMapCard(code);
+    S.map.onFollow = placeMapCard;
+    S.mapCard = null;
     updateHome(); layoutMap(); S.map.start();
+  }
+  // ---- the small card of one country on the map
+  function countryConfigs(code) { return profiles().filter((p) => p.country === code && p.supported !== false); }
+  function mapCardHtml(code) {
+    const list = countryConfigs(code); if (!list.length) return '';
+    const pings = list.map((p) => p.ping).filter((x) => x > 0); const best = pings.length ? Math.min(...pings) : 0;
+    const here = S.status.state === 'connected' && list.some((p) => p.id === S.status.profileId);
+    const busy = S.status.state === 'connecting' || S.bestRunning;
+    return `<img class="mc-flag" src="assets/flags/${code.toLowerCase()}.svg" alt=""><div class="mc-main"><b>${esc(window.I18N.country(code))}</b><small>${t('nConfigs', { n: num(list.length) })}${best ? ` · <bdi class="ltr">${num(best)}ms</bdi>` : ''}</small></div>
+      ${here ? `<span class="badge green">${t('connected')}</span>` : `<button class="btn primary sm" data-act="map-connect" data-v="${code}" ${busy ? 'disabled' : ''}>${t('connect')}</button>`}`;
+  }
+  function openMapCard(code) {
+    const el = $('#mapCard'); if (!el || !S.map) return;
+    const html = code ? mapCardHtml(code) : '';
+    if (!html) { S.mapCard = null; el.classList.remove('open'); S.map.setFollow(null); return; }
+    S.mapCard = code; el.innerHTML = html; el.classList.add('open'); S.map.setFollow(code);
+  }
+  function refreshMapCard() { if (!S.mapCard) return; const el = $('#mapCard'); const html = mapCardHtml(S.mapCard); if (!el || !html) { openMapCard(null); return; } if (el.innerHTML !== html) el.innerHTML = html; }
+  function placeMapCard(pt) {
+    const el = $('#mapCard'); if (!el || !S.mapCard) return;
+    const w = el.offsetWidth || 220; const h = el.offsetHeight || 56;
+    const x = Math.max(10, Math.min(pt.w - w - 10, pt.x - w / 2));
+    // above the dot when there is room, otherwise below it
+    let y = pt.y - h - (pt.sel ? 104 : 16); if (y < pt.top - 30) y = pt.y + 16;
+    el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  }
+  async function mapConnect(code) {
+    const ids = countryConfigs(code).map((p) => p.id); if (!ids.length || S.bestRunning) return;
+    const r = await api.invoke('conn:best', ids) || {};
+    if (r.ok) { toast('ok', t('bestDone').replace('{name}', r.name || '').replace('{ms}', num(r.ms || 0))); openMapCard(null); } else if (r.code === 'NONE_WORKING') toast('err', t('bestNone')); else if (r.code && r.code !== 'BUSY') showConnError(r);
   }
   function youLoc() {
     const tz = (Intl.DateTimeFormat().resolvedOptions().timeZone || '');
@@ -348,7 +381,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       const cur = seen.get(p.country); const score = (p.id === S.data.selectedId ? -1e9 : 0) + (p.favorite ? -1e6 : 0) + (p.ping > 0 ? p.ping : 5e5);
       if (!cur || score < cur.score) seen.set(p.country, { score, p });
     }
-    let pins = [...seen.entries()].sort((a, b) => a[1].score - b[1].score).slice(0, 8).map(([code]) => ({ code, lat: window.COUNTRIES[code][0], lon: window.COUNTRIES[code][1] }));
+    let pins = [...seen.entries()].sort((a, b) => a[1].score - b[1].score).slice(0, 40).map(([code]) => ({ code, lat: window.COUNTRIES[code][0], lon: window.COUNTRIES[code][1] }));
     const selCode = sel && sel.country && window.COUNTRIES[sel.country] ? sel.country : null;
     const on = S.status.state === 'connected';
     const ms = sel && sel.ping > 0 ? `<b class="ltr" style="color:var(--green-text)">${num(sel.ping)}ms</b>` : '';
@@ -356,6 +389,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     S.map.reduce = !!st().reduceMotion;
     S.map.setTheme(document.documentElement.dataset.theme === 'dark');
     S.map.setData({ pins, you: youLoc(), selected: selCode, state: S.status.state, youLabel: t('you'), labelHtml: '' });
+    refreshMapCard();
   }
   function sparkPath(arr) {
     const n = 40; const a = arr.slice(-n); while (a.length < n) a.unshift(0);
@@ -410,7 +444,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       $('#sel').innerHTML = `${flagHtml(sel.country, 'lg')}<div class="sel-main"><div class="sel-cap">${sel.desc ? esc(sel.desc) : t('selectedLocation')}${active && s.core ? ` · ${s.core === 'xray' ? 'Xray' : 'sing-box'}` : ''}</div><div class="sel-name">${esc(locName(sel))}</div><div class="sel-sub">${ms}<bdi style="overflow:hidden;text-overflow:ellipsis">${esc(info)}</bdi></div></div>${ic('chevron-left', 'flip-ltr sel-go')}`;
     }
     const mode = st().mode;
-    if (isAnd()) $('#modeSeg').style.display = 'none'; else $('#modeSeg').innerHTML = [['proxy', 'monitor-smartphone', 'modeProxy'], ['tun', 'network', 'modeTun'], ['manual', 'cable', 'modeManual']].map(([m, i, l]) => `<button class="${mode === m ? 'active' : ''}" data-act="set-mode" data-v="${m}">${ic(i)}${t(l)}</button>`).join('');
+    if (isAnd()) $('#modeSeg').style.display = 'none'; else $('#modeSeg').innerHTML = [['proxy', 'monitor-smartphone', 'modeProxy'], ['tun', 'network', 'modeTun'], ['manual', 'cable', 'modeManual']].filter((x) => !(isMac() && x[0] === 'tun')).map(([m, i, l]) => `<button class="${mode === m ? 'active' : ''}" data-act="set-mode" data-v="${m}">${ic(i)}${t(l)}</button>`).join('');
     updatePill(); updateStats(); updateMap();
   }
 
@@ -607,12 +641,15 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     const onoff = (b) => (b ? t('on') : t('off'));
     $('#v-settings').innerHTML = `<div class="page-head"><h1>${t('settings')}</h1></div><div class="scroll" id="setScroll">
       <div class="group-title" style="margin-top:0">${t('sConnection')}</div><div class="card">
-        ${isAnd() ? '' : `<div class="sblock"><div class="lbl"><span class="tile">${ic('waypoints')}</span><div class="srow-main"><b>${t('sMode')}${s.mode === 'tun' ? adminNote : ''}</b><small>${t(s.mode === 'tun' ? 'sModeTunD' : s.mode === 'manual' ? 'sModeManualD' : 'sModeProxyD')}</small></div></div>${segc('mode', [['proxy', t('modeProxy')], ['tun', t('modeTun')], ['manual', t('modeManual')]], s.mode)}</div>`}
+        ${isAnd() ? '' : `<div class="sblock"><div class="lbl"><span class="tile">${ic('waypoints')}</span><div class="srow-main"><b>${t('sMode')}${s.mode === 'tun' ? adminNote : ''}</b><small>${t(s.mode === 'tun' ? 'sModeTunD' : s.mode === 'manual' ? 'sModeManualD' : 'sModeProxyD').replace(isMac() ? 'ویندوز' : '\u0000', 'مک').replace(isMac() ? 'Windows' : '\u0000', 'macOS')}</small></div></div>${segc('mode', [['proxy', t('modeProxy')], ['tun', t('modeTun')], ['manual', t('modeManual')]].filter((x) => !(isMac() && x[0] === 'tun')), s.mode)}</div>`}
         <div class="sblock"><div class="lbl"><span class="tile green">${ic('cpu')}</span><div class="srow-main"><b>${t('sCore')}</b><small>${t('sCoreD')}</small></div></div>${segc('core', [['auto', t('sCoreAuto')], ['xray', 'Xray'], ['singbox', 'sing-box']], s.core)}</div></div>
-      <div class="group-title">${t('sProtection')}</div><div class="card">
+      ${isMac() ? '' : `<div class="group-title">${t('sProtection')}</div><div class="card">
         ${isAnd() ? srow('shield', 'red', t('sKill'), t('sKillAndroid'), chev(), 'data-act="vpn-settings"') : srow('shield', 'red', t('sKill') + (s.killSwitch && s.mode === 'tun' ? adminNote : ''), t(s.mode === 'tun' ? 'sKillD' : 'sKillNeedsTun'), s.mode === 'tun' ? sw('killSwitch', s.killSwitch) : `<button class="btn tonal" data-act="ks-use-tun" style="white-space:nowrap">${t('sKillUseTun')}</button>`)}
         ${isAnd() ? '' : (s.killSwitch && s.mode === 'tun' ? srow('network', '', t('sKsLan'), t('sKsLanD'), sw('ksAllowLan', s.ksAllowLan)) : '')}
-        ${srow('split', '', t('sSplit'), esc(splitVal), chev(), nav('split'))}</div>
+        ${srow('split', '', t('sSplit'), esc(splitVal), chev(), nav('split'))}</div>`}
+      <div class="group-title">${t('sTools')}</div><div class="card">
+        ${srow('cast', 'green', t('sShare'), s.share ? t('on') : t('sShareD'), chev(), nav('share'))}
+        ${srow('shield-check', '', t('sLeak'), t('sLeakD'), chev(), nav('leak'))}</div>
       <div class="group-title">${t('sMore')}</div><div class="card">
         ${srow('route', 'green', t('sRouting'), t('sRoutingD'), chev(), nav('routing'))}
         ${srow('globe', '', t('sDns'), t('sDnsD'), chev(), nav('dns'))}
@@ -663,7 +700,8 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
         ${srow('palette', 'amber', t('sTheme'), '', sel('theme', [['dark', t('themeDark')], ['light', t('themeLight')], ['system', t('themeSystem')]], s.theme))}
         ${srow('bolt', '', t('sMotion'), t('sMotionD'), sw('reduceMotion', s.reduceMotion))}</div>
         <div class="group-title"></div><div class="card">
-        ${isAnd() ? '' : srow('rocket', 'green', t('sAutoStart'), '', sw('autoStart', s.autoStart))}
+        ${isAnd() ? '' : srow('rocket', 'green', t(isMac() ? 'sAutoStartMac' : 'sAutoStart'), '', sw('autoStart', s.autoStart))}
+        ${isAnd() || !s.autoStart || !s.minimizeToTray ? '' : srow('eye-off', '', t('sStartHidden'), t('sStartHiddenD'), sw('startHidden', s.startHidden))}
         ${srow('play', 'green', t('sAutoConnect'), t('sAutoConnectD'), sw('autoConnect', s.autoConnect))}
         ${isAnd() ? '' : srow('refresh-cw', '', t('sReconnect'), t('sReconnectD'), sw('autoReconnect', s.autoReconnect))}
         ${srow('shuffle', '', t('sFailover'), t('sFailoverD'), sw('autoFailover', s.autoFailover !== false))}
@@ -686,7 +724,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
         ${srow('eye', '', t('aSniff'), t('aSniffD'), sw('sniffing', s.sniffing))}
         ${srow('badge-check', '', t('aFp'), '', sel('fingerprint', [['', t('aFpAuto')], ['chrome', 'chrome'], ['firefox', 'firefox'], ['safari', 'safari'], ['edge', 'edge'], ['ios', 'ios'], ['android', 'android'], ['random', 'random']], s.fingerprint))}
         ${srow('lock', 'red', t('aInsecure'), t('aInsecureD'), sw('allowInsecure', s.allowInsecure))}</div>
-        ${isAnd() ? '' : `<div class="group-title">TUN</div><div class="card">
+        ${isAnd() || isMac() ? '' : `<div class="group-title">TUN</div><div class="card">
         ${srow('network', '', t('aStack'), '', sel('tunStack', [['mixed', 'mixed'], ['system', 'system'], ['gvisor', 'gvisor']], s.tunStack))}
         ${srow('gauge', '', t('aMtu'), '', mini('tunMtu', s.tunMtu, 90))}
         ${isWin() ? srow('bolt', 'amber', t('tunRepair'), t('tunRepairD'), `<button class="btn tonal sm" data-act="tun-repair">${t('tunRepairBtn')}</button>`) : ''}</div>`}
@@ -694,6 +732,13 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
         ${srow('activity', '', t('aPingMode'), '', sel('pingMode', [['real', t('aPingReal')], ['tcp', t('aPingTcp')]], s.pingMode))}
         <div class="sblock"><label class="field" style="margin:0"><span>${t('aTestUrl')}</span><input class="input ltr" data-k="testUrl" value="${esc(s.testUrl)}"></label></div>
         ${srow('file-text', '', t('aLog'), '', sel('logLevel', [['none', 'none'], ['error', 'error'], ['warning', 'warning'], ['info', 'info'], ['debug', 'debug']], s.logLevel))}</div></div>`;
+    } else if (p === 'share') {
+      h = subHead(t('sShare')) + `<div class="scroll"><div class="info-box">${ic('info')}<span>${t('shareInfo')}</span></div>
+        <div class="card">${srow('cast', 'green', t('shareOn'), t('shareOnD'), sw('share', s.share))}
+        ${s.share ? srow('key-round', 'amber', t('sharePass'), t('sharePassD'), sw('shareAuth', s.shareAuth)) + srow('cable', '', t('sharePortL'), '', mini('sharePort', s.sharePort, 90)) : ''}</div>
+        <div id="shareBox"></div></div>`;
+    } else if (p === 'leak') {
+      h = subHead(t('sLeak')) + `<div class="scroll"><div class="info-box">${ic('info')}<span>${t('leakInfo')}</span></div><div id="leakBox"></div></div>`;
     } else if (p === 'conns') {
       h = subHead(t('sConns'), `<button class="head-btn icon" data-act="conns-clear" title="${t('clear')}">${ic('trash-2')}</button>`) + `<div class="chips" style="padding:0 20px 12px">${['all', 'proxy', 'direct', 'block'].map((k) => `<button class="chip ${(S.connFilter || 'all') === k ? 'active' : ''}" data-act="conn-filter" data-v="${k}">${t(k === 'all' ? 'all' : 'route_' + k)}</button>`).join('')}</div><div style="padding:0 20px 12px"><div class="card">${srow('activity', 'green', t('connLog'), t('connLogD'), sw('connLog', s.connLog !== false))}</div></div><div class="scroll" id="connBox"></div>`;
     } else if (p === 'logs') {
@@ -709,8 +754,60 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     }
     el.innerHTML = h;
     if (p === 'logs') { loadLogs(); }
+    if (p === 'share') loadShare();
+    if (p === 'leak') renderLeak();
     if (p === 'conns') { clearInterval(connTimer); loadConns(); connTimer = setInterval(() => { if (S.subpage !== 'conns' || S.view !== 'settings') { clearInterval(connTimer); connTimer = null; } else if (!document.hidden && !pressed) loadConns(); }, 1500); }
     const aq = $('#appQ'); if (aq) aq.addEventListener('input', (e) => { S.appQuery = e.target.value; const pos = e.target.selectionStart; renderSubpage(); const n = $('#appQ'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
+  }
+  // ---- sharing with other devices
+  async function loadShare() {
+    const box = $('#shareBox'); if (!box) return;
+    const d = await api.invoke('share:info').catch(() => null); if (!d || !$('#shareBox') || S.subpage !== 'share') return;
+    S.share = d;
+    if (!d.on) { $('#shareBox').innerHTML = ''; return; }
+    const host = d.addrs[0] ? d.addrs[0].address : '';
+    const kv = (k, v, act) => `<div class="kv"><span>${k}</span><b class="mono">${esc(v)}</b>${act || ''}</div>`;
+    const copy = (v) => `<button class="icon-btn sm" data-act="copy-text" data-v="${esc(v)}" title="${t('copyLink')}">${ic('copy')}</button>`;
+    let h = '';
+    if (!d.connected) h += `<div class="info-box warn" style="margin-top:12px">${ic('triangle-alert')}<span>${t('shareNeedConn')}</span></div>`;
+    else if (!host) h += `<div class="info-box warn" style="margin-top:12px">${ic('wifi-off')}<span>${t('shareNoNet')}</span></div>`;
+    if (d.connected && d.fw.needed && !d.fw.ok) h += `<div class="info-box warn" style="margin-top:12px;align-items:center">${ic('shield-alert')}<span style="flex:1">${t('shareFw')}</span><button class="btn tonal sm" data-act="share-fw" style="white-space:nowrap">${t('shareFwBtn')}</button></div>`;
+    if (host) {
+      h += `<div class="group-title">${t('shareDetails')}</div><div class="card share-kv">${kv(t('shareAddr'), host, copy(host))}${kv(t('sharePortL'), String(d.port), copy(String(d.port)))}${d.auth ? kv(t('shareUser'), d.user, copy(d.user)) + kv(t('sharePassword'), d.pass, `<button class="icon-btn sm" data-act="share-newpass" title="${t('shareNewPass')}">${ic('refresh-cw')}</button>` + copy(d.pass)) : ''}</div>`;
+      if (d.addrs.length > 1) h += `<div class="hint" style="margin:8px 6px 0">${t('shareOther')} <bdi class="ltr mono">${d.addrs.slice(1, 4).map((a) => esc(a.address)).join(' · ')}</bdi></div>`;
+      if (d.qr) h += `<div class="group-title">${t('shareScan')}</div><div class="card" style="padding:14px;text-align:center"><div class="qr-box" style="width:200px;height:200px;margin-bottom:10px"><img src="${d.qr}" alt="QR"></div><small style="color:var(--muted);line-height:1.8;display:block">${t('shareQrD')}</small></div>`;
+      h += `<div class="group-title">${t('shareHow')}</div><div class="card"><div class="steps"><div><span class="tile">${ic('tv')}</span><p>${t('shareHowTv')}</p></div><div><span class="tile">${ic('smartphone')}</span><p>${t('shareHowPhone')}</p></div></div></div>`;
+      if (d.auth) h += `<div class="hint" style="margin:10px 6px 0">${t('shareAuthNote')}</div>`;
+    }
+    $('#shareBox').innerHTML = h;
+  }
+  // ---- leak test
+  function renderLeak() {
+    const box = $('#leakBox'); if (!box) return;
+    const L = S.leak || {}; const on = S.status.state === 'connected'; const r = L.result;
+    const icon = { ok: ['circle-check', 'green'], leak: ['circle-x', 'red'], unknown: ['circle-help', 'amber'] };
+    const row = (state, title, text) => `<div class="srow"><span class="tile ${icon[state][1]}">${ic(icon[state][0])}</span><div class="srow-main"><b>${title}</b><small>${text}</small></div></div>`;
+    let h = '';
+    if (L.running) h += `<div class="empty" style="padding:34px 10px"><div class="spinner"></div><b style="margin-top:14px;display:block">${t('leakRunning')}</b></div>`;
+    else if (r && r.ok) {
+      const ltr = (x) => `<bdi class="ltr mono">${esc(x)}</bdi>`;
+      const ipT = r.ip.state === 'ok' ? t('leakIpOk', { ip: ltr(r.ip.seen), c: esc(r.ip.country || '') }) : r.ip.state === 'leak' ? t('leakIpBad', { ip: ltr(r.ip.seen) }) : t('leakUnknown');
+      const v6T = r.v6.state === 'leak' ? t('leakV6Bad', { ip: ltr(r.v6.seen) }) : r.v6.has ? t('leakV6Ok') : t('leakV6None');
+      const srv = r.dns.servers.map((d) => [d.country, d.org].filter(Boolean).join(' – ') || d.ip).filter((x, i, a) => a.indexOf(x) === i).map(esc).join('، ');
+      const dnsT = r.dns.state === 'ok' ? t('leakDnsOk', { s: `<bdi>${srv}</bdi>` }) : r.dns.state === 'leak' ? t('leakDnsBad', { s: `<bdi>${srv}</bdi>` }) : t('leakUnknown');
+      h += `<div class="leak-banner ${r.state}">${ic(icon[r.state][0])}<div><b>${t(r.state === 'ok' ? 'leakAllOk' : r.state === 'leak' ? 'leakFound' : 'leakPartial')}</b><small>${t(r.state === 'leak' ? (isWin() && r.mode !== 'tun' ? 'leakAdviceTun' : 'leakAdvice') : r.road === 'port' ? 'leakRoadPort' : r.mode === 'proxy' ? 'leakRoadProxy' : 'leakRoadTun')}</small></div></div>
+        <div class="card">${row(r.ip.state, t('leakIp'), ipT)}${row(r.v6.state, 'IPv6', v6T)}${row(r.dns.state, 'DNS', dnsT)}</div>`;
+    } else if (!on) h += `<div class="info-box warn">${ic('triangle-alert')}<span>${t('leakNeedConn')}</span></div>`;
+    if (!L.running) h += `<button class="btn primary block rp" data-act="leak-run" style="margin-top:14px" ${on ? '' : 'disabled'}>${ic('radar')}${t(r ? 'leakAgain' : 'leakStart')}</button>`;
+    box.innerHTML = h;
+  }
+  async function runLeak() {
+    if ((S.leak || {}).running) return;
+    S.leak = { running: true, result: null }; renderLeak();
+    const r = await api.invoke('leak:run').catch(() => null);
+    S.leak = { running: false, result: r && r.ok ? r : null };
+    if (!r || !r.ok) toast('err', t(r && r.code === 'NOT_CONNECTED' ? 'leakNeedConn' : 'leakFailed'));
+    renderLeak();
   }
   function logLine(l) { const c = /\b(error|fatal|failed)\b/i.test(l.text) ? 'e' : /\bwarn/i.test(l.text) ? 'w' : l.src === 'app' ? 'a' : ''; return `<div class="${c}">${esc(l.text)}</div>`; }
   let connTimer = null;
@@ -800,6 +897,8 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   }
   function go(view) {
     S.view = view; closeMenu();
+    // a settings page left open must not stay (invisibly) on top of the other screens and swallow their clicks
+    if (view !== 'settings' && S.subpage) { S.subpage = null; const sp = $('#subpage'); if (sp) sp.classList.remove('open'); if (logTimer) { clearInterval(logTimer); logTimer = null; } }
     $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'v-' + view));
     renderNav();
     if (view !== 'usage') S.prevView = view;
@@ -871,6 +970,11 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     sw: async (el) => { const k = el.dataset.k; const v = !st()[k]; el.classList.toggle('on', v); await setS({ [k]: v }); if (k === 'reduceMotion') applyChrome(); renderSettingsKeepScroll(); },
     seg: async (el) => { const k = el.dataset.k; await setS({ [k]: el.dataset.v }); if (k === 'language') { renderAll(); return; } renderSettingsKeepScroll(); },
     'open-sub': (el) => openSub(el.dataset.v), 'close-sub': closeSub,
+    'map-connect': (el) => mapConnect(el.dataset.v),
+    'leak-run': () => runLeak(),
+    'copy-text': async (el) => { await api.invoke('clipboard:write', el.dataset.v); toast('ok', t('copied'), el.dataset.v); },
+    'share-fw': async () => { const r = await api.invoke('share:fw') || {}; if (r.ok) toast('ok', t('shareFwOk')); else if (!r.cancelled) toast('err', t('shareFwFail')); loadShare(); },
+    'share-newpass': async () => { await api.invoke('share:newpass'); loadShare(); },
     'app-pick': async () => { const list = await api.invoke('apps:pick') || []; if (!list.length) return; const cur = (st().splitApps || []).slice(); for (const a of list) if (!cur.find((c) => c.name.toLowerCase() === a.name.toLowerCase())) cur.push(a); await setS({ splitApps: cur, splitMode: st().splitMode === 'off' ? 'exclude' : st().splitMode }); renderSubpage(); },
     'app-add-name': async () => { const v = $('#appName').value.trim().replace(/^.*[\\/]/, ''); if (!v) return; const cur = (st().splitApps || []).slice(); if (!cur.find((c) => c.name.toLowerCase() === v.toLowerCase())) cur.push({ name: v }); await setS({ splitApps: cur, splitMode: st().splitMode === 'off' ? 'exclude' : st().splitMode }); renderSubpage(); },
     'app-del': async (el) => { const cur = (st().splitApps || []).slice(); cur.splice(Number(el.dataset.i), 1); await setS({ splitApps: cur }); renderSubpage(); },
@@ -900,6 +1004,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     const k = el.dataset.k; if (!k) return;
     let v = el.value;
     if (k === 'mixedPort') { v = parseInt(v, 10); if (!(v >= 1024 && v <= 65000)) { el.value = st().mixedPort; return; } }
+    if (k === 'sharePort') { v = parseInt(v, 10); if (!(v >= 1024 && v <= 65000) || v === Number(st().mixedPort)) { el.value = st().sharePort; return; } }
     if (k === 'tunMtu') { v = parseInt(v, 10); if (!(v >= 1280 && v <= 9000)) { el.value = st().tunMtu; return; } }
     if (k === 'subAutoUpdateHours') v = Number(v);
     if ((k === 'fragmentLength' || k === 'fragmentDelay') && !/^\d+(-\d+)?$/.test(v.trim())) { el.value = st()[k]; return; }
@@ -945,11 +1050,16 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
       if (S.view === 'locations' && (before.p !== after.p || before.u !== after.u)) renderList();
       if (S.view === 'subs' && (before.u !== after.u || before.p !== after.p)) renderSubs();
       if (S.view === 'settings' && before.s !== after.s && document.activeElement && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) renderSettingsKeepScroll();
-    } else if (type === 'status') onStatus(payload);
+    } else if (type === 'status') {
+      const was = S.status ? S.status.state : '';
+      onStatus(payload);
+      if (payload.state !== was && S.view === 'settings') { if (S.subpage === 'leak') { if (payload.state !== 'connected') S.leak = null; renderLeak(); } else if (S.subpage === 'share' && (payload.state === 'connected' || payload.state === 'disconnected')) loadShare(); }
+      if (payload.state !== was) refreshMapCard();
+    }
     else if (type === 'connError') showConnError(payload);
     else if (type === 'boot') hideSplash();
     else if (type === 'usage') onUsageTick(payload);
-    else if (type === 'bestState') { S.bestRunning = !!payload.running; paintBest(); }
+    else if (type === 'bestState') { S.bestRunning = !!payload.running; paintBest(); refreshMapCard(); }
     else if (type === 'speed') onSpeed(payload);
     else if (type === 'notice') toast(payload.kind || 'info', t(payload.key).replace('{name}', payload.name || ''));
     else if (type === 'stats') {
@@ -972,7 +1082,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
 
   window.__back = () => { if (menuEl) { closeMenu(); return true; } if (overlay) { closeOverlay(); return true; } if (S.subpage) { closeSub(); return true; } if (S.view !== 'home') { go(S.view === 'usage' ? (S.prevView || 'home') : 'home'); return true; } return false; };
   // hooks used by the automated screenshot run
-  window.__ui = { go, openAdd, openSub, openEdit, openSpeed, toast, renderUsage, state: S, onStatus, pushStats(up, down) { S.stats = { up, down, totalUp: 0, totalDown: 0 }; S.hist.up.push(up); S.hist.down.push(down); updateStats(); }, renderAll };
+  window.__ui = { go, openAdd, openSub, openEdit, openSpeed, toast, renderUsage, state: S, onStatus, renderLeak, openMapCard, pushStats(up, down) { S.stats = { up, down, totalUp: 0, totalDown: 0 }; S.hist.up.push(up); S.hist.down.push(down); updateStats(); }, renderAll };
 
   api.invoke('state:get').then((d) => {
     S.data = d; S.status = d.status;

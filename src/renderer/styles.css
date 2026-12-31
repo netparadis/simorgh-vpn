@@ -140,7 +140,7 @@ input, textarea, select { font: inherit; color: inherit; }
 .ks-banner { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 16px; background: var(--red-soft); color: var(--red-text); font-weight: 700; font-size: 12.5px; border: 1px solid color-mix(in srgb, var(--red) 30%, transparent); max-width: calc(100% - 32px); }
 [dir='rtl'] .ks-banner { padding: 8px 14px 8px 8px; }
 .ks-banner .btn { height: 30px; padding: 0 10px; border-radius: 10px; font-size: 12px; background: var(--red); color: #fff; }
-.home-spacer { flex: 1; min-height: 60px; position: relative; z-index: 1; }
+.home-spacer { flex: 1; min-height: 60px; position: relative; z-index: 1; pointer-events: none; }
 .home-card { position: relative; z-index: 4; margin: 0; padding: 18px 18px 92px; background: var(--surface); border-radius: var(--r-xl) var(--r-xl) 0 0; box-shadow: 0 -14px 40px rgba(0, 0, 0, .18); border-top: 1px solid var(--line); }
 .home-card::before { content: ''; position: absolute; top: 9px; left: 50%; width: 44px; height: 4px; margin-left: -22px; border-radius: 4px; background: var(--line-2); }
 .power-wrap { position: absolute; top: -78px; inset-inline-end: 22px; width: 148px; height: 148px; display: grid; place-items: center; }
@@ -488,3 +488,28 @@ html.android ::-webkit-scrollbar { width: 0; height: 0; }
 .conn .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line-2); flex: none; } .conn .dot.on { background: var(--green-2); }
 .conn-main { flex: 1; min-width: 0; } .conn-main b { display: block; direction: ltr; text-align: start; font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } [dir='rtl'] .conn-main b { text-align: end; }
 .conn-main small { color: var(--muted); font-size: 11.5px; display: flex; gap: 8px; flex-wrap: wrap; } .conn .badge { height: 22px; font-size: 11px; flex: none; }
+
+/* the map can be touched: the bars above it only take clicks on their own buttons */
+#map { cursor: grab; touch-action: none; }
+.home-top, .pill-wrap { pointer-events: none; } .home-top > *, .pill-wrap > * { pointer-events: auto; }
+.map-card { position: absolute; top: 0; left: 0; z-index: 3; display: none; align-items: center; gap: 10px; padding: 9px 10px 9px 12px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(0, 0, 0, .28); max-width: 260px; direction: inherit; }
+.map-card.open { display: flex; }
+.map-card .mc-flag { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; flex: none; }
+.map-card .mc-main { min-width: 0; display: flex; flex-direction: column; line-height: 1.5; }
+.map-card .mc-main b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.map-card .mc-main small { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.map-card .btn.sm { height: 32px; padding: 0 13px; border-radius: 11px; font-size: 12.5px; flex: none; }
+/* sharing + leak test */
+.share-kv .kv { align-items: center; } .share-kv .kv b { max-width: none; flex: 1; text-align: end; font-size: 14px; user-select: text; }
+.icon-btn.sm { width: 32px; height: 32px; border-radius: 10px; } .icon-btn.sm .ic { width: 16px; height: 16px; }
+.hint { color: var(--muted); font-size: 12px; line-height: 1.8; }
+.steps > div { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; } .steps > div + div { border-top: 1px solid var(--line); }
+.steps p { margin: 0; font-size: 12.5px; line-height: 1.9; color: var(--text-2); }
+.leak-banner { display: flex; gap: 12px; align-items: center; padding: 14px 16px; border-radius: 18px; margin-bottom: 12px; background: var(--amber-soft); }
+.leak-banner .ic { width: 30px; height: 30px; flex: none; color: var(--amber-text); }
+.leak-banner b { display: block; font-size: 15px; } .leak-banner small { display: block; color: var(--text-2); font-size: 12px; line-height: 1.8; margin-top: 2px; }
+.leak-banner.ok { background: var(--green-soft); } .leak-banner.ok .ic { color: var(--green-text); }
+.leak-banner.leak { background: var(--red-soft, rgba(240, 82, 82, .14)); } .leak-banner.leak .ic { color: var(--red-text, #f05252); }
+#leakBox .spinner { width: 30px; height: 30px; border-width: 3px; margin: 0 auto; }
+#leakBox .srow small { line-height: 1.8; white-space: normal; }
+.view:not(.active) .subpage, .view:not(.active) .subpage.open { visibility: hidden; pointer-events: none; }

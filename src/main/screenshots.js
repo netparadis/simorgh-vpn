@@ -190,6 +190,72 @@ async function run({ usage, win, engine, store, dir, pushData, app }) {
       checks.connections = (await js("document.querySelectorAll('.conn').length")) === 4; engine.conns.reset();
       await js("window.__ui.go('home')"); await wait(300);
     }
+    // ---- the map answers the mouse: drag turns it, a country dot opens its card, the bars above still work
+    {
+      const wc = win.webContents;
+      const click = async (pos) => { wc.sendInputEvent({ type: 'mouseMove', ...pos }); await wait(40); wc.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...pos }); await wait(60); wc.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...pos }); await wait(450); };
+      store.settings.language = 'fa'; pushData(); await wait(400);
+      await js("window.__ui.go('home'); window.__ui.onStatus({ state: 'disconnected' })"); await wait(1500);
+      // a settings page left open must not lie invisibly over the other screens
+      await js("window.__ui.go('settings'); window.__ui.openSub('dns')"); await wait(500); await js("window.__ui.go('home')"); await wait(600);
+      checks.nothingOverMap = (await js("document.elementFromPoint(250, 250).id")) === 'map';
+      await js("window.__ui.go('settings'); window.__ui.openSub('dns')"); await wait(500); await js("window.__ui.go('locations')"); await wait(600);
+      checks.nothingOverList = await js("(() => { const r = document.querySelector('.row .row-main').getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e.closest('.row'); })()");
+      await js("window.__ui.go('home')"); await wait(1200);
+      const lon0 = await js('window.__ui.state.map.view.lon');
+      const y = 250;
+      wc.sendInputEvent({ type: 'mouseMove', x: 150, y }); wc.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, x: 150, y });
+      for (let x = 160; x <= 330; x += 10) { wc.sendInputEvent({ type: 'mouseMove', x, y, modifiers: ['leftButtonDown'] }); await wait(12); }
+      wc.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, x: 330, y }); await wait(500);
+      const lon1 = await js('window.__ui.state.map.view.lon');
+      checks.mapDrag = Math.abs(lon1 - lon0) > 8 && !(await js("document.querySelector('#mapCard').classList.contains('open')"));
+      await shot('27-map-dragged');
+      // it stays where it was put while the app keeps refreshing
+      pushData(); await wait(700); checks.mapStays = Math.abs((await js('window.__ui.state.map.view.lon')) - lon1) < 0.5;
+      const z0 = await js('window.__ui.state.map.target.k'); wc.sendInputEvent({ type: 'mouseWheel', x: 250, y, deltaX: 0, deltaY: 120 }); await wait(400);
+      checks.mapZoom = (await js('window.__ui.state.map.target.k')) > z0;
+      wc.sendInputEvent({ type: 'mouseWheel', x: 250, y, deltaX: 0, deltaY: -120 }); await wait(300);
+      // bring a country other than the chosen one into view and click its dot
+      const code = await js("(() => { const m = window.__ui.state.map; const p = m.pins.find((x) => x.code !== m.sel); m.view.lon = m.target.lon = p.lon; m.view.lat = m.target.lat = p.lat + 6; m.touch(); return p.code; })()"); await wait(1800);
+      const dot = await js(`(() => { const m = window.__ui.state.map; const h = m.hit.find((x) => x.code === ${JSON.stringify(code)}); const r = m.c.getBoundingClientRect(); return h ? { x: Math.round(r.left + h.x), y: Math.round(r.top + h.y) } : null; })()`);
+      if (dot) await click(dot);
+      const card = await js("(() => { const el = document.querySelector('#mapCard'); const r = el.getBoundingClientRect(); return { open: el.classList.contains('open'), text: el.innerText, btn: !!el.querySelector('[data-act=map-connect]'), inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0, flag: !!el.querySelector('.mc-flag') }; })()");
+      checks.mapCard = !!dot && card.open && card.btn && card.flag && card.inside && /کانفیگ/.test(card.text);
+      if (!checks.mapCard) console.log('map card', JSON.stringify({ code, dot, card }));
+      await shot('28-map-country-card');
+      // one dot per country, however many configs there are
+      checks.mapOneDotPerCountry = await js("(() => { const m = window.__ui.state.map; const codes = m.pins.map((p) => p.code); return new Set(codes).size === codes.length && codes.length <= 40; })()");
+      // the button connects to the fastest config of that country (the demo servers do not exist, so it reports that none works)
+      await js("document.querySelector('#mapCard [data-act=map-connect]').click()");
+      let told = false; for (let i = 0; i < 40 && !told; i++) { await wait(500); told = await js("!!document.querySelector('.toast')"); }
+      checks.mapConnect = told;
+      await wait(600); await click({ x: 60, y: 330 });
+      checks.mapCardCloses = !(await js("document.querySelector('#mapCard').classList.contains('open')"));
+      const th0 = await js('document.documentElement.dataset.theme'); const tb = await js("(()=>{const r=document.querySelector('#btnTheme').getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()");
+      for (let i = 0; i < 30 && await js("!!document.querySelector('.toast')"); i++) await wait(400);
+      await click(tb); checks.mapTopButtons = (await js('document.documentElement.dataset.theme')) !== th0; await click(tb);
+      // ---- sharing with other devices
+      await js("window.__ui.go('settings')"); await wait(400); await shot('29-settings-tools');
+      await js("window.__ui.openSub('share')"); await wait(500);
+      await js("document.querySelector('#subpage [data-k=share]').click()"); await wait(1200);
+      await js("document.querySelector('#subpage [data-k=shareAuth]').click()"); await wait(1500);
+      const sh = await js("(() => { const b = document.querySelector('#shareBox'); return { text: b.innerText, qr: !!b.querySelector('.qr-box img'), rows: b.querySelectorAll('.share-kv .kv').length }; })()");
+      const info = await js("window.api.invoke('share:info')");
+      checks.sharePage = store.settings.share === true && /^[a-z0-9]{8}$/.test(store.settings.sharePass) && info.on && info.auth && info.port === 10810 && (!info.addrs.length || (sh.qr && sh.rows === 4 && sh.text.includes(store.settings.sharePass) && sh.text.includes(info.addrs[0].address) && /^socks:\/\/.+@/.test(info.link)));
+      if (!checks.sharePage) console.log('share', JSON.stringify({ sh, info: Object.assign({}, info, { qr: !!info.qr }) }));
+      await shot('30-share');
+      await js("document.querySelector('#subpage [data-k=share]').click()"); await wait(900);
+      checks.shareOff = store.settings.share === false && (await js("document.querySelector('#shareBox').innerText.trim()")) === '';
+      // ---- leak test page: needs a connection; results are drawn for every verdict
+      await js("window.__ui.openSub('leak')"); await wait(500);
+      checks.leakNeedsConnection = await js("document.querySelector('[data-act=leak-run]').disabled") && (await js("window.api.invoke('leak:run')")).code === 'NOT_CONNECTED';
+      const demo = (state, o) => Object.assign({ ok: true, mode: 'tun', road: 'system', state, ip: { state: 'ok', seen: '185.199.110.153', real: '5.1.1.1', country: 'Germany' }, v6: { state: 'ok', seen: '', has: true }, dns: { state: 'ok', servers: [{ ip: '1.1.1.1', country: 'Germany', org: 'Cloudflare' }] } }, o);
+      await js(`(() => { const u = window.__ui; u.state.status = Object.assign({}, u.state.status, { state: 'connected' }); u.state.leak = { running: false, result: ${JSON.stringify(demo('ok', {}))} }; u.renderLeak(); })()`); await wait(300);
+      checks.leakOk = await js("!!document.querySelector('.leak-banner.ok') && document.querySelectorAll('#leakBox .tile.green').length === 3"); await shot('31-leak-ok');
+      await js(`(() => { const u = window.__ui; u.state.leak = { running: false, result: ${JSON.stringify(demo('leak', { mode: 'proxy', dns: { state: 'leak', servers: [{ ip: '5.5.5.5', country: 'Iran', org: 'ISP' }] } }))} }; u.renderLeak(); })()`); await wait(300);
+      checks.leakFound = await js("!!document.querySelector('.leak-banner.leak') && document.querySelectorAll('#leakBox .tile.red').length === 1"); await shot('32-leak-found');
+      await js("(() => { const u = window.__ui; u.state.leak = null; u.state.status = Object.assign({}, u.state.status, { state: 'disconnected' }); u.go('home'); })()"); await wait(300);
+    }
     const errs = await js('window.__errors || []');
     const failed = Object.keys(checks).filter((k) => !checks[k]);
     console.log('clipboard checks', JSON.stringify(checks));

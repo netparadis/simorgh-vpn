@@ -240,7 +240,7 @@ function routingRules(s) {
 /**
  * @param profile normalized profile
  * @param s settings
- * @param o { mixedPort, metricsPort, listen }
+ * @param o { mixedPort, metricsPort, listen, share: { port, user, pass } }
  */
 function buildXray(profile, s, o) {
   const listen = o.listen || (s.allowLan ? '0.0.0.0' : '127.0.0.1');
@@ -278,6 +278,11 @@ function buildXray(profile, s, o) {
       if (s.bypassIran) servers.push({ address: 'localhost', domains: ['geosite:category-ir', 'regexp:.+\\.ir$'], skipFallback: true });
       cfg.dns = { servers, queryStrategy: s.ipv6 ? 'UseIP' : 'UseIPv4' };
     }
+  }
+  if (o.share && o.share.port) {
+    // a second door for other devices on the network; same rules as the local one
+    const auth = o.share.user ? { auth: 'password', accounts: [{ user: o.share.user, pass: o.share.pass || '' }], udp: true } : { auth: 'noauth', udp: true };
+    cfg.inbounds.push({ tag: 'share-in', listen: '0.0.0.0', port: o.share.port, protocol: 'mixed', settings: auth, sniffing: { enabled: s.sniffing !== false, destOverride: ['http', 'tls', 'quic'], routeOnly: true } });
   }
   if (o.directPort) {
     // a local door straight to the "direct" outbound: lets the app tell "my internet is down" from "the server is down"

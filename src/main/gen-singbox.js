@@ -167,6 +167,12 @@ function buildSingbox(profile, s, o) {
 
   // ---- inbounds
   if (!chain && o.mixedPort) cfg.inbounds.push({ type: 'mixed', tag: 'mixed-in', listen: o.listen || (s.allowLan ? '0.0.0.0' : '127.0.0.1'), listen_port: o.mixedPort });
+  if (!chain && o.share && o.share.port) {
+    // a second door for other devices on the network; same rules as the local one
+    const inb = { type: 'mixed', tag: 'share-in', listen: '0.0.0.0', listen_port: o.share.port };
+    if (o.share.user) inb.users = [{ username: o.share.user, password: o.share.pass || '' }];
+    cfg.inbounds.push(inb);
+  }
   if (o.tun) {
     cfg.inbounds.push({
       type: 'tun', tag: 'tun-in', interface_name: o.tunName || 'simorgh-tun',

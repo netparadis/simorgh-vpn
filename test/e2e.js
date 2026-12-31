@@ -188,6 +188,35 @@ async function main() {
     const cr = {}; await testProfiles(Object.assign({ find: (id) => profiles.find((x) => x.id === id) }, ctx), chained, settings, (id, ms) => { cr[id] = ms; });
     if (cr.c1 > 0 && cr.c2 === -1 && cr.c3 > 0) { pass++; console.log('  ok   delay of chains ' + JSON.stringify(cr)); } else { fail++; console.log('  FAIL delay of chains', cr); }
   }
+  // --- sharing with other devices: a second door on every interface, with and without a password
+  {
+    const shareLib = require('../src/main/share');
+    const lan = (shareLib.lanAddresses()[0] || { address: '127.0.0.1' }).address;
+    const via = (port, auth) => new Promise((resolve) => {
+      const headers = auth ? { 'Proxy-Authorization': 'Basic ' + Buffer.from(auth).toString('base64') } : {};
+      const rq = http.get({ host: lan, port, path: targetUrl, headers, agent: false, timeout: 5000 }, (r) => { let b = ''; r.on('data', (d) => { b += d; }); r.on('end', () => resolve({ status: r.statusCode, body: b })); });
+      rq.on('timeout', () => rq.destroy(new Error('timeout'))); rq.on('error', (e) => resolve({ status: 0, body: String(e.message) }));
+    });
+    for (const core of ['xray', 'singbox']) {
+      settings.core = core; settings.directDomains = [];
+      try {
+        Object.assign(settings, { share: true, sharePort: 0, shareAuth: false });
+        let st = await engine.connect(profiles[1]);
+        const open = await via(st.sharePort); const local = await nu.request(targetUrl, { proxyPort: st.port, timeout: 5000 });
+        await engine.disconnect();
+        Object.assign(settings, { shareAuth: true, shareUser: 'paradis', sharePass: 'pw12345' });
+        st = await engine.connect(profiles[1]);
+        const denied = await via(st.sharePort); const wrong = await via(st.sharePort, 'paradis:nope'); const right = await via(st.sharePort, 'paradis:pw12345');
+        const localStill = await nu.request(targetUrl, { proxyPort: st.port, timeout: 5000 });
+        await engine.disconnect();
+        Object.assign(settings, { share: false });
+        st = await engine.connect(profiles[1]); const off = st.sharePort; await engine.disconnect();
+        const ok = open.status === 200 && open.body.includes('simorgh-ok') && local.status === 200 && denied.status !== 200 && wrong.status !== 200 && right.status === 200 && right.body.includes('simorgh-ok') && localStill.status === 200 && !off;
+        if (ok) { pass++; console.log(`  ok   sharing [${core}] via ${lan} (no password 200, missing ${denied.status}, wrong ${wrong.status}, right 200)`); } else { fail++; console.log(`  FAIL sharing [${core}] ` + JSON.stringify({ lan, open: open.status, denied: denied.status, wrong: wrong.status, right: right.status, off })); }
+      } catch (e) { fail++; console.log(`  FAIL sharing [${core}] -> ` + (e.detail || e.message)); await engine.disconnect().catch(() => {}); }
+    }
+    Object.assign(settings, { share: false, shareAuth: false, core: 'auto' });
+  }
   // --- live connection list (both cores)
   for (const core of ['xray', 'singbox']) {
     settings.core = core; settings.directDomains = ['full:localhost'];

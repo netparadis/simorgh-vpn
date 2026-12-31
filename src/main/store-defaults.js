@@ -2,6 +2,7 @@
 const DEFAULT_SETTINGS = {
   language: 'fa', theme: 'dark', reduceMotion: false,
   mode: 'proxy', core: 'auto', mixedPort: 10808, allowLan: false,
+  share: false, sharePort: 10810, shareAuth: false, shareUser: 'paradis', sharePass: '', startHidden: false,
   killSwitch: false, ksAllowLan: true,
   splitMode: 'off', splitApps: [],
   bypassIran: true, bypassLan: true, blockAds: false, blockQuic: false,

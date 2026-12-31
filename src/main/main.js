@@ -5,6 +5,7 @@ const fs = require('fs');
 
 const root = path.join(__dirname, '..', '..');
 const isWin = process.platform === 'win32';
+const isMac = process.platform === 'darwin';
 const packaged = app.isPackaged;
 const exeDir = packaged ? path.dirname(process.execPath) : root;
 const argv = process.argv.slice(1);
@@ -13,7 +14,8 @@ const flag = (n) => { const a = argv.find((x) => x === '--' + n || x.startsWith(
 // ---- portable data directory: everything lives next to the executable
 function pickDataDir() {
   const forced = process.env.SIMORGH_DATA || flag('data-dir');
-  const candidates = [typeof forced === 'string' ? forced : null, path.join(exeDir, 'data')].filter(Boolean);
+  // macOS: the app lives in a signed bundle in /Applications; its data belongs in Application Support
+  const candidates = [typeof forced === 'string' ? forced : null, isMac && packaged ? null : path.join(exeDir, 'data')].filter(Boolean);
   for (const d of candidates) {
     try { fs.mkdirSync(d, { recursive: true }); fs.accessSync(d, fs.constants.W_OK); const t = path.join(d, '.w'); fs.writeFileSync(t, ''); fs.unlinkSync(t); return d; } catch { /* next */ }
   }
@@ -38,13 +40,17 @@ const autostart = require('./autostart');
 const { isAdmin, relaunchAsAdmin } = require('./winutil');
 const genX = require('./gen-xray');
 const clip = require('./clip');
+const share = require('./share');
+const leak = require('./leak');
 
 const assetsDir = path.join(__dirname, '..', 'renderer', 'assets');
-const coresDir = process.env.SIMORGH_CORES || path.join(exeDir, 'cores');
+const coresDir = process.env.SIMORGH_CORES || (isMac && packaged ? path.join(process.resourcesPath, 'cores') : path.join(exeDir, 'cores'));
 const runDir = path.join(dataDir, 'run');
 geo.init({ countries: path.join(assetsDir, 'countries.json'), mmdb: path.join(assetsDir, 'geo', 'country-ipv4.mmdb') });
 
 const store = new Store(dataDir);
+// macOS has no TUN mode in this build: a setting carried over from Windows falls back to the system proxy
+if (isMac && store.settings.mode === 'tun') store.settings.mode = 'proxy';
 const engine = new Engine({ coresDir, runDir, appExeName: packaged ? path.basename(process.execPath) : '' }, () => store.settings, { get: (k) => store.getState(k), set: (k, v) => store.setState(k, v) });
 const { Usage } = require('./usage');
 const usage = new Usage(dataDir);
@@ -199,9 +205,10 @@ async function speedTest(ms = 7000) {
   push('speed', Object.assign({ running: false, progress: 1 }, out));
   return out;
 }
-const BACKUP_LOCAL = ['mode', 'splitMode', 'splitApps', 'killSwitch', 'ksAllowLan', 'autoStart', 'minimizeToTray', 'tunStack', 'tunMtu', 'mixedPort', 'allowLan', 'strictRoute', 'directDns'];
+const BACKUP_LOCAL = ['mode', 'splitMode', 'splitApps', 'killSwitch', 'ksAllowLan', 'autoStart', 'startHidden', 'minimizeToTray', 'tunStack', 'tunMtu', 'mixedPort', 'allowLan', 'strictRoute', 'directDns', 'share', 'sharePort', 'shareAuth', 'shareUser', 'sharePass'];
+const PLATFORM = isMac ? 'mac' : 'windows';
 function backupData() {
-  return { app: 'paradis', format: 1, platform: 'windows', created: new Date().toISOString(), settings: store.settings,
+  return { app: 'paradis', format: 1, platform: PLATFORM, created: new Date().toISOString(), settings: store.settings,
     subs: store.data.subs.map((s) => ({ id: s.id, url: s.url, name: s.name })),
     profiles: store.data.profiles.filter((p) => p.raw).map((p) => ({ raw: p.raw, favorite: !!p.favorite, sub: p.subId || '', via: (p.via && (findProfile(p.via) || {}).raw) || undefined })) };
 }
@@ -211,7 +218,7 @@ function restoreBackup(b) {
   if (b.settings && typeof b.settings === 'object') {
     for (const k of Object.keys(store.settings)) {
       if (!(k in b.settings) || b.settings[k] == null || typeof b.settings[k] !== typeof store.settings[k]) continue;
-      if (b.platform !== 'windows' && BACKUP_LOCAL.includes(k)) continue; // these mean something else on another kind of device
+      if (b.platform !== PLATFORM && BACKUP_LOCAL.includes(k)) continue; // these mean something else on another kind of device
       store.settings[k] = b.settings[k];
     }
   }
@@ -360,11 +367,14 @@ const handlers = {
     const allowed = Object.keys(require('./store').DEFAULT_SETTINGS);
     for (const k of Object.keys(patch || {})) if (allowed.includes(k)) store.settings[k] = patch[k];
     store.save();
-    if ('autoStart' in patch && patch.autoStart !== before.autoStart && packaged) { if (patch.autoStart) await autostart.enable(process.execPath); else await autostart.disable(); }
+    if ('autoStart' in patch && patch.autoStart !== before.autoStart && packaged) { const r = await autostart.sync(!!patch.autoStart, process.execPath); engine.log('app', `start with the computer ${patch.autoStart ? 'on' : 'off'}: ${JSON.stringify(r)}`); }
+    // sharing needs a password the first time protection is asked for
+    if (store.settings.shareAuth && !store.settings.sharePass) { store.settings.sharePass = share.newPassword(); store.save(); }
+    if (isMac && store.settings.mode === 'tun') store.settings.mode = 'proxy';
     if ('theme' in patch && win) win.setBackgroundColor(bgColor());
     pushData();
     // settings that change the running tunnel need a reconnect
-    const live = ['mode', 'core', 'mixedPort', 'allowLan', 'killSwitch', 'ksAllowLan', 'splitMode', 'splitApps', 'bypassIran', 'bypassLan', 'blockAds', 'blockQuic', 'directDomains', 'proxyDomains', 'blockDomains', 'remoteDns', 'directDns', 'ipv6', 'sniffing', 'fragment', 'fragmentLength', 'fragmentDelay', 'mux', 'fingerprint', 'allowInsecure', 'tunStack', 'tunMtu', 'strictRoute', 'logLevel'];
+    const live = ['mode', 'core', 'mixedPort', 'allowLan', 'share', 'sharePort', 'shareAuth', 'shareUser', 'sharePass', 'killSwitch', 'ksAllowLan', 'splitMode', 'splitApps', 'bypassIran', 'bypassLan', 'blockAds', 'blockQuic', 'directDomains', 'proxyDomains', 'blockDomains', 'remoteDns', 'directDns', 'ipv6', 'sniffing', 'fragment', 'fragmentLength', 'fragmentDelay', 'mux', 'fingerprint', 'allowInsecure', 'tunStack', 'tunMtu', 'strictRoute', 'logLevel'];
     const needs = live.some((k) => k in patch && JSON.stringify(patch[k]) !== JSON.stringify(before[k]));
     const st = engine.getStatus();
     if (needs && st.state === 'connected') { const r = await doConnect(st.profileId); return { ok: true, reconnected: true, connect: r }; }
@@ -619,6 +629,31 @@ const handlers = {
     if (r.canceled || !r.filePath) return { canceled: true };
     fs.writeFileSync(r.filePath, usage.csv()); return { ok: true, path: r.filePath };
   },
+  // ---- sharing with other devices
+  'share:info': async () => {
+    const s = store.settings; const st = engine.getStatus();
+    const port = st.state === 'connected' && st.sharePort ? st.sharePort : Number(s.sharePort) || 10810;
+    const addrs = share.lanAddresses();
+    const auth = !!(s.shareAuth && s.sharePass);
+    const host = addrs[0] ? addrs[0].address : '';
+    const linkText = host ? share.link(host, port, auth ? s.shareUser || 'paradis' : '', auth ? s.sharePass : '', 'Paradis') : '';
+    let qr = '';
+    if (linkText) { try { qr = await require('qrcode').toDataURL(linkText, { margin: 2, width: 440, errorCorrectionLevel: 'M' }); } catch { /* no picture */ } }
+    const fw = s.share ? await share.fwStatus(port) : { needed: isWin, ok: false };
+    return { on: !!s.share, active: st.state === 'connected' && !!st.sharePort, port, addrs, auth, user: s.shareUser || 'paradis', pass: s.sharePass || '', link: linkText, qr, fw, admin, connected: st.state === 'connected' };
+  },
+  'share:fw': async () => { const st = engine.getStatus(); return share.fwAllow(st.sharePort || Number(store.settings.sharePort) || 10810); },
+  'share:newpass': async () => { store.settings.sharePass = share.newPassword(); store.save(); pushData(); const st = engine.getStatus(); if (st.state === 'connected' && store.settings.share && store.settings.shareAuth) await doConnect(st.profileId); return { ok: true }; },
+  // ---- leak test
+  'leak:run': async () => {
+    const st = engine.getStatus();
+    if (st.state !== 'connected') return { ok: false, code: 'NOT_CONNECTED' };
+    const { net } = require('electron');
+    const sysFetch = isMac ? async (url) => { const r = await net.fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(7000) }); if (!r.ok) throw new Error('status ' + r.status); return r.text(); } : null;
+    const r = await leak.run({ connected: true, mode: st.mode || store.settings.mode, port: st.port, directPort: engine.directPort || 0, sysFetch, countryOf: (ip) => geo.lookupIp(ip) });
+    engine.log('app', `leak test (${r.road}): address ${r.ip.state}, IPv6 ${r.v6.state}, DNS ${r.dns.state}`);
+    return Object.assign({ ok: true, mode: st.mode || store.settings.mode }, r);
+  },
   'tun:diagnose': async () => require('./tunwin').diagnose(),
   'tun:repair': async () => { await engine.disconnect(); return require('./tunwin').repair(); },
   'open:external': async (url) => { if (/^https?:\/\//i.test(String(url))) shell.openExternal(String(url)); return true; },
@@ -656,7 +691,7 @@ function createWindow() {
   if (b && b.height) { try { win.setSize(Math.min(760, Math.max(400, b.width || 504)), Math.min(b.height, wa.height)); } catch { /* ignore */ } }
   win.setMenuBarVisibility(false);
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-  win.once('ready-to-show', () => { if (!flag('hidden') && !flag('screenshots')) win.show(); });
+  win.once('ready-to-show', () => { if (!startHidden() && !flag('screenshots')) win.show(); });
   win.on('show', () => { updateTray(); scheduleHealth(true); });
   win.on('restore', () => scheduleHealth(true));
   win.on('focus', () => { if (health) scheduleHealth(true); });
@@ -677,6 +712,8 @@ function createWindow() {
     if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
   });
 }
+// Started by the computer: the window opens unless the user asked for a quiet start in the tray.
+function startHidden() { return !!flag('hidden') || (!!flag('autostart') && !!store.settings.startHidden && !!store.settings.minimizeToTray); }
 function showWindow() { if (!win) createWindow(); else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } }
 function closeOrHide() { if (store.settings.minimizeToTray && tray && win) win.hide(); else quitApp(); }
 
@@ -686,7 +723,7 @@ function updateTray() {
   const on = st.state === 'connected';
   // status light: green = connected, amber = working, red = not connected
   const light = on ? 'on' : (st.state === 'connecting' || st.state === 'disconnecting') ? 'busy' : 'off';
-  try { tray.setImage(nativeImage.createFromPath(iconPath(`tray-${light}.png`))); } catch { /* ignore */ }
+  try { tray.setImage(trayImage(light)); } catch { /* ignore */ }
   // the same light on the taskbar button, so it is visible while the window is minimized
   try { if (win && !win.isDestroyed() && isWin) win.setOverlayIcon(nativeImage.createFromPath(iconPath(`dot-${light}.png`)), on ? tr('on') : tr('off')); } catch { /* ignore */ }
   const p = findProfile(st.profileId || store.data.selectedId);
@@ -699,10 +736,27 @@ function updateTray() {
     { label: tr('quit'), click: quitApp },
   ]));
 }
+// macOS draws menu-bar icons at 18 points; give it both a normal and a retina picture
+function trayImage(light) {
+  const img = nativeImage.createFromPath(iconPath(`tray-${light}.png`));
+  if (!isMac) return img;
+  const out = nativeImage.createEmpty();
+  out.addRepresentation({ scaleFactor: 1, width: 18, height: 18, buffer: img.resize({ width: 18, height: 18, quality: 'best' }).toPNG() });
+  out.addRepresentation({ scaleFactor: 2, width: 36, height: 36, buffer: img.resize({ width: 36, height: 36, quality: 'best' }).toPNG() });
+  return out;
+}
+// Without an Edit menu, copy and paste shortcuts do nothing on macOS.
+function setMacMenu() {
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: 'Paradis', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { label: tr('quit'), accelerator: 'Cmd+Q', click: () => quitApp() }] },
+    { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+    { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'close' }] },
+  ]));
+}
 function createTray() {
   try {
-    tray = new Tray(nativeImage.createFromPath(iconPath('tray-off.png')));
-    tray.on('click', showWindow); tray.on('double-click', showWindow);
+    tray = new Tray(trayImage('off'));
+    if (!isMac) { tray.on('click', showWindow); tray.on('double-click', showWindow); }
     updateTray();
   } catch (e) { tray = null; }
 }
@@ -748,11 +802,13 @@ function scheduleSubs() {
 if (!app.requestSingleInstanceLock() && !flag('elevated')) {
   app.quit();
 } else {
-  app.on('second-instance', () => showWindow());
+  app.on('second-instance', (_e, args) => { if (!(args || []).some((a) => a === '--autostart' || a === '--hidden')) showWindow(); });
+  app.on('activate', () => showWindow());
   app.on('window-all-closed', () => { /* stay in tray */ });
   app.on('before-quit', (e) => { if (!quitting) { e.preventDefault(); quitApp(); } });
   app.whenReady().then(async () => {
     if (flag('elevated')) { for (let i = 0; i < 20 && !app.requestSingleInstanceLock(); i++) await new Promise((r) => setTimeout(r, 250)); }
+    if (isMac) setMacMenu();
     createWindow();
     createTray();
     admin = await isAdmin();
@@ -768,6 +824,8 @@ if (!app.requestSingleInstanceLock() && !flag('elevated')) {
     fillCountries(store.data.profiles);
     scheduleSubs();
     booted = true; push('boot', true);
+    // the entry that starts the app with the computer holds a full path: keep it pointing at this copy
+    if (packaged && !flag('screenshots')) setTimeout(() => { autostart.sync(!!store.settings.autoStart, process.execPath).then((r) => { if (r.changed) engine.log('app', `start with the computer repaired: ${JSON.stringify(r)}`); }).catch(() => {}); }, 4000);
     if (flag('screenshots')) { require('./screenshots').run({ usage, win, engine, store, dir: String(flag('screenshots')), pushData, app }); return; }
     if ((store.settings.autoConnect || flag('connect')) && store.data.profiles.length) {
       setTimeout(async () => {

@@ -9,6 +9,7 @@ const genX = require('./gen-xray');
 const genS = require('./gen-singbox');
 const nu = require('./netutil');
 const sysproxy = require('./sysproxy');
+const { option: shareOpt } = require('./share');
 const killswitch = require('./killswitch');
 const { isAdmin, run, isWin, ps } = require('./winutil');
 const tunwin = require('./tunwin');
@@ -254,7 +255,7 @@ class Engine extends EventEmitter {
       } else if (this.persist.get('ksActive')) {
         await this.releaseKillSwitch();
       }
-      this.setStatus({ state: 'connected', since: Date.now(), port: mixedPort, killSwitch: !!this.persist.get('ksActive'), error: null });
+      this.setStatus({ state: 'connected', since: Date.now(), port: mixedPort, sharePort: this.sharePort || 0, killSwitch: !!this.persist.get('ksActive'), error: null });
       this.startStats();
       return this.getStatus();
     } catch (e) {
@@ -277,12 +278,20 @@ class Engine extends EventEmitter {
       const mixedPort = await this.pickPort(s.mixedPort || 10808);
       const [apiPort, relayPort, clash2, directPort, relayPort2] = await nu.getFreePorts(5);
       this.directPort = directPort;
+      // sharing with other devices: its own door, on the wanted port when that is free
+      let share = null;
+      if (s.share) {
+        const want = Number(s.sharePort) || 10810;
+        const port = want !== mixedPort && await nu.isPortFree(want, '0.0.0.0') ? want : await nu.getFreePort();
+        share = shareOpt(s, port);
+      }
+      this.sharePort = share ? share.port : 0;
       const directProcesses = [...this.coreNames(), this.ctx.appExeName].filter(Boolean);
       const serverDomains = [(front || profile).address];
       const common = { ruleSetDir: path.join(this.ctx.coresDir, 'rule-sets'), directProcesses, serverDomains, tunName: this.tunName || TUN_NAME, tunAddr4: variant.tunAddr4, tunAddr6: variant.tunAddr6 };
       let mainRec; let tunRec = null; let tunApiPort = 0;
       if (pick.core === 'xray') {
-        const cfg = genX.buildXray(profile, s, { mixedPort, metricsPort: apiPort, relayPort, relayPort2, directPort, front });
+        const cfg = genX.buildXray(profile, s, { mixedPort, metricsPort: apiPort, relayPort, relayPort2, directPort, front, share });
         mainRec = this.spawnCore('xray', cfg);
         if (tun) {
           const c2 = genS.buildSingbox(null, s, Object.assign({ tun: true, chainSocksPort: mixedPort, clashPort: clash2 }, common));
@@ -291,7 +300,7 @@ class Engine extends EventEmitter {
         }
         this.statsSrc = { type: 'xray', port: apiPort };
       } else {
-        const cfg = genS.buildSingbox(profile, s, Object.assign({ mixedPort, clashPort: apiPort, tun, directPort, front }, common));
+        const cfg = genS.buildSingbox(profile, s, Object.assign({ mixedPort, clashPort: apiPort, tun, directPort, front, share }, common));
         mainRec = this.spawnCore('singbox', cfg);
         if (tun) { tunRec = mainRec; tunApiPort = apiPort; }
         this.statsSrc = { type: 'singbox', port: apiPort };

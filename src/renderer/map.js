@@ -15,8 +15,38 @@
       this.imgs = {}; this.hit = []; this.running = false; this.reduce = false; this.dirty = true; this.last = 0; this.t0 = performance.now();
       this.onPick = null; this.youLabel = 'You'; this.dots = null;
       this.stars = Array.from({ length: 36 }, (_, i) => ({ x: hash(i, 1), y: hash(i, 2) * 0.55, r: 0.4 + hash(i, 3) * 1.1, p: hash(i, 4) * 6.28 }));
-      canvas.addEventListener('click', (e) => { const h = this.pick(e); if (h && this.onPick) this.onPick(h.code); });
-      canvas.addEventListener('mousemove', (e) => { canvas.style.cursor = this.pick(e) ? 'pointer' : 'default'; });
+      // the map can be moved by hand: drag to turn it, wheel to zoom, click a dot to open that country
+      this.manual = false; this.manualAt = 0; this.follow = null; this.onFollow = null; this.drag = null;
+      canvas.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        this.drag = { x: e.clientX, y: e.clientY, lon: this.view.lon, lat: this.view.lat, moved: false };
+        try { canvas.setPointerCapture(e.pointerId); } catch { /* not needed */ }
+      });
+      canvas.addEventListener('pointermove', (e) => {
+        const d = this.drag;
+        if (!d) { canvas.style.cursor = this.pick(e) ? 'pointer' : 'grab'; return; }
+        const dx = e.clientX - d.x; const dy = e.clientY - d.y;
+        if (!d.moved && Math.hypot(dx, dy) < 5) return;
+        d.moved = true; canvas.style.cursor = 'grabbing';
+        let lon = d.lon - dx / this.view.k; while (lon > 180) lon -= 360; while (lon < -180) lon += 360;
+        const lat = Math.max(-50, Math.min(72, d.lat + dy / (this.view.k * 0.9)));
+        this.view.lon = lon; this.view.lat = lat; this.target.lon = lon; this.target.lat = lat;
+        this.touch();
+      });
+      const end = (e) => {
+        const d = this.drag; this.drag = null;
+        try { canvas.releasePointerCapture(e.pointerId); } catch { /* not captured */ }
+        canvas.style.cursor = 'grab';
+        if (!d || d.moved || e.type !== 'pointerup') return;
+        const h = this.pick(e);
+        if (this.onPick) this.onPick(h ? h.code : null);
+      };
+      canvas.addEventListener('pointerup', end); canvas.addEventListener('pointercancel', end);
+      canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        this.target.k = Math.max(2.2, Math.min(12, this.target.k * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+        this.touch();
+      }, { passive: false });
       this.buildDots();
     }
 
@@ -45,9 +75,19 @@
       return best;
     }
 
+    /** The user moved the map: leave it where they put it for a while. */
+    touch() { this.manual = true; this.manualAt = performance.now(); this.dirty = true; }
+    /** Keeps a country in view and reports where its dot is (for the card that belongs to it); null lets go. */
+    setFollow(code) {
+      this.follow = code || null;
+      const p = code && this.pins.find((x) => x.code === code);
+      if (p) { this.target.lon = p.lon; this.target.lat = p.lat + 6; this.touch(); } else if (!code) { this.manualAt = performance.now() - 9000; }
+    }
     setTheme(dark) { if (this.dark !== dark) { this.dark = dark; this.baseKey = ''; this.dirty = true; } }
     setViewport(top, bottom) { if (Math.abs(this.viewport.top - top) > 1 || Math.abs(this.viewport.bottom - bottom) > 1) { this.viewport = { top, bottom }; this.retarget(); this.baseKey = ''; this.dirty = true; } }
     setData({ pins, you, selected, state, youLabel, labelHtml }) {
+      // a new choice or a new state brings the map back to it; anything else leaves the user's view alone
+      if ((selected || null) !== this.sel || (state || 'disconnected') !== this.state) { if (!this.follow) this.manual = false; }
       this.pins = pins || []; if (you) this.you = you; this.sel = selected || null; this.state = state || 'disconnected';
       if (youLabel) this.youLabel = youLabel; this.labelHtml = labelHtml || '';
       for (const p of this.pins) this.flag(p.code);
@@ -60,6 +100,7 @@
       this.imgs[k] = img; return img;
     }
     retarget() {
+      if (this.manual) return;
       const W = this.c.clientWidth || 400;
       const sp = this.pins.find((p) => p.code === this.sel);
       const a = this.you; const b = sp || a;
@@ -112,10 +153,14 @@
     frame(now) {
       const ctx = this.ctx; const dpr = this.dpr || 1; const W = this.c.clientWidth; const H = this.c.clientHeight;
       if (!W || !H) return;
+      // left alone for a while (and no card open): drift back to the chosen route
+      if (this.manual && !this.follow && !this.drag && now - this.manualAt > 12000) { this.manual = false; this.retarget(); }
       const v = this.view; const tg = this.target;
-      const dx = tg.lon - v.lon; const dy = tg.lat - v.lat; const dk = tg.k - v.k;
+      let dx = tg.lon - v.lon; if (dx > 180) dx -= 360; if (dx < -180) dx += 360;
+      const dy = tg.lat - v.lat; const dk = tg.k - v.k;
       if (Math.abs(dx) > 0.02 || Math.abs(dy) > 0.02 || Math.abs(dk) > 0.004) {
         const f = this.reduce ? 1 : 0.14; v.lon += dx * f; v.lat += dy * f; v.k += dk * f;
+        if (v.lon > 180) v.lon -= 360; if (v.lon < -180) v.lon += 360;
       } else { v.lon = tg.lon; v.lat = tg.lat; v.k = tg.k; }
       this.renderBase();
       const t = (now - this.t0) / 1000;
@@ -208,6 +253,10 @@
         }
       }
       if (!sp && this.label) this.label.style.display = 'none';
+      if (this.follow && this.onFollow) {
+        const fp = this.pins.find((x) => x.code === this.follow);
+        if (fp) { const pt = this.project(fp.lat, fp.lon); this.onFollow({ x: pt.x, y: pt.y, w: W, top: this.viewport.top, bottom: this.viewport.bottom, sel: fp.code === this.sel }); }
+      }
     }
 
     start() {
@@ -215,6 +264,7 @@
       const loop = (now) => {
         if (!this.running) return;
         requestAnimationFrame(loop);
+        if (this.manual && !this.follow && !this.drag && now - this.manualAt > 12000) this.dirty = true;
         const moving = Math.abs(this.target.lon - this.view.lon) > 0.02 || Math.abs(this.target.k - this.view.k) > 0.004 || Math.abs(this.target.lat - this.view.lat) > 0.02;
         if (this.reduce) { if (!this.dirty && !moving) return; } else if (now - this.last < 32) return;
         this.last = now; this.dirty = false;

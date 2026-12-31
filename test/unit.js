@@ -206,4 +206,61 @@ test('field editor: links are rebuilt losslessly and edits land in the right pla
   const vm2 = lb.applyFlat(vm, { 'transport.path': '/new', security: 'aes-128-gcm' });
   assert.ok(vm2.raw.startsWith('vmess://') && !vm2.raw.includes('@')); assert.strictEqual(vm2.transport.path, '/new'); assert.strictEqual(vm2.security, 'aes-128-gcm'); assert.strictEqual(vm2.name, 'vm');
 });
+test('leak test: verdicts', () => {
+  const leak = require('../src/main/leak');
+  const real = { ip: '5.1.1.1', country: 'Iran', code: 'IR' }; const seen = { ip: '9.9.9.9', country: 'Germany', code: 'DE' };
+  const j = (m) => leak.judge(Object.assign({ connected: true, real, seen, seenV6: null, localV6: [], dns: [{ ip: '1.2.3.4', country: 'Germany' }] }, m));
+  assert.strictEqual(j({}).state, 'ok');
+  assert.strictEqual(j({ seen: { ip: '5.1.1.1', country: 'Iran', code: 'IR' } }).ip.state, 'leak');
+  assert.strictEqual(j({ seen: null }).ip.state, 'unknown'); assert.strictEqual(j({ seen: null }).state, 'unknown');
+  // IPv6: only an address of this very network is a leak, however it is spelled
+  assert.strictEqual(j({ seenV6: '2001:db8::1', localV6: ['2001:0db8:0:0:0:0:0:1'] }).v6.state, 'leak');
+  assert.strictEqual(j({ seenV6: '2a01:4f8::5', localV6: ['2001:db8::1'] }).v6.state, 'ok');
+  assert.deepStrictEqual([j({}).v6.has, j({ localV6: ['2001:db8::1'] }).v6.has], [false, true]);
+  // DNS: a resolver at home gives the user away, unless the exit itself is at home
+  assert.strictEqual(j({ dns: [{ ip: '1.2.3.4', country: 'Germany' }, { ip: '5.5.5.5', country: 'Iran' }] }).dns.state, 'leak');
+  assert.strictEqual(j({ dns: [{ ip: '5.5.5.5', country: 'Iran' }], seen: { ip: '5.9.9.9', country: 'Iran', code: 'IR' } }).dns.state, 'ok');
+  assert.strictEqual(j({ dns: [{ ip: '5.5.5.5', country: 'x', code: 'IR' }] }).dns.state, 'leak');
+  assert.strictEqual(j({ dns: [{ ip: '5.1.1.1', country: '' }] }).dns.state, 'leak');
+  assert.strictEqual(j({ dns: [] }).dns.state, 'unknown');
+  assert.strictEqual(j({ dns: [{ ip: '1.1.1.1', country: 'Germany' }, { ip: '1.1.1.1', country: 'Germany' }] }).dns.servers.length, 1);
+  assert.deepStrictEqual(leak.parseV4('{"status":"success","country":"Iran","countryCode":"IR","query":"5.1.1.1"}'), { ip: '5.1.1.1', country: 'Iran', code: 'IR' });
+  assert.deepStrictEqual(leak.parseV4(' 8.8.8.8\n'), { ip: '8.8.8.8', country: '', code: '' }); assert.strictEqual(leak.parseV4('<html>'), null);
+  assert.strictEqual(leak.parseV6('2A01:4F8::1\n'), '2a01:4f8::1'); assert.strictEqual(leak.parseV6('1.2.3.4'), null);
+  assert.deepStrictEqual(leak.parseDns('{"dns":{"geo":"United States - Google LLC","ip":"172.253.2.27"}}'), { ip: '172.253.2.27', country: 'United States', org: 'Google LLC' });
+});
+test('sharing: addresses, link, password and the extra door in both cores', () => {
+  const share = require('../src/main/share');
+  const ifs = { lo: [{ family: 'IPv4', address: '127.0.0.1', internal: true }], eth: [{ family: 'IPv4', address: '10.0.0.5', internal: false }, { family: 'IPv6', address: 'fe80::1', internal: false }], wifi: [{ family: 'IPv4', address: '192.168.1.20', internal: false }], 'simorgh-tun': [{ family: 'IPv4', address: '172.19.0.1', internal: false }], x: [{ family: 'IPv4', address: '169.254.3.3', internal: false }] };
+  assert.deepStrictEqual(share.lanAddresses(ifs).map((a) => a.address), ['192.168.1.20', '10.0.0.5']);
+  assert.ok(/^[a-hj-km-np-z2-9]{8}$/.test(share.newPassword()));
+  const p = parser.parseLink(share.link('192.168.1.20', 10810, 'paradis', 'abc123', 'Paradis'));
+  assert.deepStrictEqual([p.protocol, p.address, p.port, p.username, p.password], ['socks', '192.168.1.20', 10810, 'paradis', 'abc123']);
+  const q = parser.parseLink(share.link('192.168.1.20', 10810, '', '', 'Paradis')); assert.deepStrictEqual([q.address, q.port, q.username || ''], ['192.168.1.20', 10810, '']);
+  assert.strictEqual(share.option({ share: false }), null);
+  assert.deepStrictEqual(share.option({ share: true, sharePort: 10810, shareAuth: false, sharePass: 'x' }), { port: 10810 });
+  assert.deepStrictEqual(share.option({ share: true, shareAuth: true, shareUser: 'u', sharePass: 'p' }, 2000), { port: 2000, user: 'u', pass: 'p' });
+  const { DEFAULT_SETTINGS } = require('../src/main/store-defaults');
+  const prof = parser.parseLink('vless://8f3a1b2c-1111-4222-8333-444455556666@de.example.com:443?type=ws&security=tls#x');
+  const gx = require('../src/main/gen-xray'); const gs = require('../src/main/gen-singbox');
+  const x0 = gx.buildXray(prof, DEFAULT_SETTINGS, { mixedPort: 1000 }); assert.ok(!x0.inbounds.some((i) => i.tag === 'share-in'));
+  const x1 = gx.buildXray(prof, DEFAULT_SETTINGS, { mixedPort: 1000, share: { port: 2000 } }).inbounds.find((i) => i.tag === 'share-in');
+  assert.deepStrictEqual([x1.listen, x1.port, x1.settings.auth], ['0.0.0.0', 2000, 'noauth']);
+  const x2 = gx.buildXray(prof, DEFAULT_SETTINGS, { mixedPort: 1000, share: { port: 2000, user: 'u', pass: 'p' } }).inbounds.find((i) => i.tag === 'share-in');
+  assert.deepStrictEqual([x2.settings.auth, x2.settings.accounts], ['password', [{ user: 'u', pass: 'p' }]]);
+  assert.strictEqual(gx.buildXray(prof, DEFAULT_SETTINGS, { mixedPort: 1000, share: { port: 2000 } }).inbounds.find((i) => i.tag === 'mixed-in').listen, '127.0.0.1');
+  const s1 = gs.buildSingbox(prof, DEFAULT_SETTINGS, { mixedPort: 1000, share: { port: 2000, user: 'u', pass: 'p' } }).inbounds.find((i) => i.tag === 'share-in');
+  assert.deepStrictEqual([s1.listen, s1.listen_port, s1.users], ['0.0.0.0', 2000, [{ username: 'u', password: 'p' }]]);
+  assert.ok(!gs.buildSingbox(prof, DEFAULT_SETTINGS, { mixedPort: 1000, share: { port: 2000 } }).inbounds.find((i) => i.tag === 'share-in').users);
+  assert.ok(!gs.buildSingbox(null, DEFAULT_SETTINGS, { tun: true, chainSocksPort: 1000, share: { port: 2000 } }).inbounds.some((i) => i.tag === 'share-in'));
+});
+test('start with the computer: task, command and agent texts', () => {
+  const a = require('../src/main/autostart');
+  const xml = a.taskXml('C:\\My Apps\\پارادیس & co\\Paradis.exe', '--autostart', 'PC\\me');
+  assert.ok(xml.includes('<Command>C:\\My Apps\\پارادیس &amp; co\\Paradis.exe</Command>') && xml.includes('<Arguments>--autostart</Arguments>'));
+  assert.ok(xml.includes('<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>') && xml.includes('<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>') && xml.includes('<RunLevel>HighestAvailable</RunLevel>') && xml.includes('<UserId>PC\\me</UserId>'));
+  assert.deepStrictEqual(a.splitCommand('"C:\\a b\\x.exe" --autostart'), { exe: 'C:\\a b\\x.exe', args: '--autostart' });
+  assert.deepStrictEqual(a.splitCommand('C:\\x.exe --hidden'), { exe: 'C:\\x.exe', args: '--hidden' });
+  assert.ok(a.agentPlist('/Applications/Paradis.app/Contents/MacOS/Paradis', '--autostart').includes('<string>/Applications/Paradis.app/Contents/MacOS/Paradis</string><string>--autostart</string>'));
+});
 console.log(`unit: ${n} tests passed`);
