@@ -36,7 +36,7 @@ async function packMac() {
   fs.symlinkSync('/Applications', path.join(stage, 'Applications'));
   fs.copyFileSync(path.join(root, 'extras', 'mac', 'README-FA.txt'), path.join(stage, 'راهنمای نصب.txt'));
   const dmg = path.join(out, `Paradis-${pkg.version}-mac-${arch}.dmg`);
-  sh('hdiutil', ['create', '-volname', 'Paradis', '-srcfolder', stage, '-ov', '-format', 'UDZO', dmg]);
+  sh('hdiutil', ['create', '-volname', 'Paradis', '-srcfolder', stage, '-ov', '-format', 'ULMO', dmg]);
   console.log('packed ->', dmg);
 }
 
