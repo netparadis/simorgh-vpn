@@ -1165,7 +1165,7 @@ object App {
     }
 
     // ---------------------------------------------------------------- backup
-    private val BACKUP_LOCAL = setOf("mode", "splitMode", "splitApps", "killSwitch", "ksAllowLan", "autoStart", "minimizeToTray", "tunStack", "tunMtu", "mixedPort", "allowLan", "strictRoute", "directDns")
+    private val BACKUP_LOCAL = setOf("mode", "splitMode", "splitApps", "killSwitch", "ksAllowLan", "autoStart", "minimizeToTray", "tunStack", "tunMtu", "mixedPort", "allowLan", "share", "sharePort", "shareAuth", "shareUser", "sharePass", "startHidden", "strictRoute", "directDns")
 
     /** Everything needed to recreate this setup on another device (the same file format as the Windows app). */
     fun backupJson(): String = Json.str(jobj(
