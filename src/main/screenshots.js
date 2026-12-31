@@ -229,7 +229,10 @@ async function run({ usage, win, engine, store, dir, pushData, app }) {
       await js("document.querySelector('#mapCard [data-act=map-connect]').click()");
       let told = false; for (let i = 0; i < 40 && !told; i++) { await wait(500); told = await js("!!document.querySelector('.toast')"); }
       checks.mapConnect = told;
-      await wait(600); await click({ x: 60, y: 330 });
+      for (let i = 0; i < 30 && await js("!!document.querySelector('.toast')"); i++) await wait(400);
+      // an empty spot of the map: on the canvas itself, away from every dot and from the card
+      const empty = await js("(() => { const m = window.__ui.state.map; const r = m.c.getBoundingClientRect(); for (let y = m.viewport.top + 20; y < m.viewport.bottom - 10; y += 12) for (let x = 20; x < r.width - 20; x += 12) { if (document.elementFromPoint(r.left + x, r.top + y) !== m.c) continue; if (m.hit.some((h) => Math.hypot(h.x - x, h.y - y) < h.r + 24)) continue; return { x: Math.round(r.left + x), y: Math.round(r.top + y) }; } return null; })()");
+      await click(empty || { x: 60, y: 330 });
       checks.mapCardCloses = !(await js("document.querySelector('#mapCard').classList.contains('open')"));
       const th0 = await js('document.documentElement.dataset.theme'); const tb = await js("(()=>{const r=document.querySelector('#btnTheme').getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()");
       for (let i = 0; i < 30 && await js("!!document.querySelector('.toast')"); i++) await wait(400);
