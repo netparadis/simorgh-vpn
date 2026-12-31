@@ -5,6 +5,7 @@ object Settings {
     fun defaults(): JObj = jobj(
         "language" to "fa", "theme" to "dark", "reduceMotion" to false,
         "mode" to "vpn", "core" to "auto", "mixedPort" to 10808, "allowLan" to false,
+        "share" to false, "sharePort" to 10810, "shareAuth" to false, "shareUser" to "paradis", "sharePass" to "",
         "killSwitch" to false, "ksAllowLan" to true,
         "splitMode" to "off", "splitApps" to JArr(),
         "bypassIran" to true, "bypassLan" to true, "blockAds" to false, "blockQuic" to false,
@@ -19,5 +20,5 @@ object Settings {
     )
 
     /** Settings whose change needs a reconnect to take effect. */
-    val LIVE = setOf("core", "splitMode", "splitApps", "bypassIran", "bypassLan", "blockAds", "blockQuic", "directDomains", "proxyDomains", "blockDomains", "remoteDns", "directDns", "ipv6", "sniffing", "fragment", "fragmentLength", "fragmentDelay", "mux", "fingerprint", "allowInsecure", "logLevel", "connNames")
+    val LIVE = setOf("core", "share", "sharePort", "shareAuth", "shareUser", "sharePass", "splitMode", "splitApps", "bypassIran", "bypassLan", "blockAds", "blockQuic", "directDomains", "proxyDomains", "blockDomains", "remoteDns", "directDns", "ipv6", "sniffing", "fragment", "fragmentLength", "fragmentDelay", "mux", "fingerprint", "allowInsecure", "logLevel", "connNames")
 }

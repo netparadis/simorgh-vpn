@@ -6,7 +6,8 @@ object XrayConfig {
     private val TRANSPORTS = listOf("tcp", "ws", "grpc", "httpupgrade", "xhttp", "kcp", "udp")
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-    class Options(val mixedPort: Int, val relayPort: Int = 0, val listen: String = "127.0.0.1", val dnsHijack: Boolean = false, val front: JObj? = null, val relayPort2: Int = 0)
+    class Options(val mixedPort: Int, val relayPort: Int = 0, val listen: String = "127.0.0.1", val dnsHijack: Boolean = false, val front: JObj? = null, val relayPort2: Int = 0,
+        /** a second door for other devices on the network: { port, user?, pass? } */ val share: JObj? = null)
     class BatchItem(val profile: JObj, val port: Int, val relayPort: Int, val front: JObj? = null, val relayPort2: Int = 0)
 
     private fun ttype(p: JObj): String = p.o("transport")?.s("type")?.ifEmpty { "tcp" } ?: "tcp"
@@ -288,6 +289,12 @@ object XrayConfig {
             block()
         ))
         if (!custom) relays(cfg, servers, profile, o.front, o.relayPort, o.relayPort2)
+        if (o.share != null && o.share.i("port") > 0) {
+            // a second door for other devices on the network; same rules as the local one
+            val auth = if (o.share.s("user").isNotEmpty()) jobj("auth" to "password", "accounts" to jarr(jobj("user" to o.share.s("user"), "pass" to o.share.s("pass"))), "udp" to true) else jobj("auth" to "noauth", "udp" to true)
+            cfg.a("inbounds")!!.add(jobj("tag" to "share-in", "listen" to "0.0.0.0", "port" to o.share.i("port"), "protocol" to "mixed", "settings" to auth,
+                "sniffing" to jobj("enabled" to sniffing, "destOverride" to jarr("http", "tls", "quic"), "routeOnly" to true)))
+        }
         if (o.dnsHijack) {
             // Android VPN: answer the apps' plain DNS queries with Xray's own resolver (DoH through the proxy),
             // so servers without UDP support still resolve names.

@@ -11,7 +11,8 @@ object SingboxConfig {
      */
     class Options(val mixedPort: Int, val ruleSetDir: String = "", val haveSet: (String) -> Boolean = { false }, val serverDomains: List<String> = emptyList(), val listen: String = "127.0.0.1", val noAutoDetect: Boolean = true,
         /** the first server of a chain */ val front: JObj? = null,
-        /** port and password of the local interface that lists open connections (0 = off) */ val apiPort: Int = 0, val apiSecret: String = "")
+        /** port and password of the local interface that lists open connections (0 = off) */ val apiPort: Int = 0, val apiSecret: String = "",
+        /** a second door for other devices on the network: { port, user?, pass? } */ val share: JObj? = null)
 
     fun supports(p: JObj): Boolean {
         if (p.s("protocol") == "custom") return p.s("customCore") == "singbox"
@@ -174,6 +175,12 @@ object SingboxConfig {
         val useSet = { n: String -> if (o.ruleSetDir.isNotEmpty() && o.haveSet(n)) { used.add(n); true } else false }
 
         if (o.mixedPort != 0) cfg.a("inbounds")!!.add(jobj("type" to "mixed", "tag" to "mixed-in", "listen" to o.listen, "listen_port" to o.mixedPort))
+        if (o.share != null && o.share.i("port") > 0) {
+            // a second door for other devices on the network; same rules as the local one
+            val inb = jobj("type" to "mixed", "tag" to "share-in", "listen" to "0.0.0.0", "listen_port" to o.share.i("port"))
+            if (o.share.s("user").isNotEmpty()) inb["users"] = jarr(jobj("username" to o.share.s("user"), "password" to o.share.s("pass")))
+            cfg.a("inbounds")!!.add(inb)
+        }
 
         // ---- outbounds
         val outbounds = cfg.a("outbounds")!!

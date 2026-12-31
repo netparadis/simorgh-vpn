@@ -161,6 +161,35 @@ out.chains = [];
     out.chains.push(JSON.parse(JSON.stringify(c)));
   }
 }
+// sharing with other devices: the extra door in both cores, with and without a password, alone and in a chain
+out.share = [];
+{
+  const share = require('../src/main/share');
+  const parsed = LINKS.map((l) => parser.parseMany(l).profiles[0]);
+  const variants = [{ share: true, sharePort: 10810 }, { share: true, sharePort: 23456, shareAuth: true, shareUser: 'paradis', sharePass: 'ab12cd34' }, { share: true, shareAuth: true, sharePass: '' }, { share: false, shareAuth: true, sharePass: 'x' }];
+  for (let i = 0; i < parsed.length; i += 3) for (const [k, v] of variants.entries()) {
+    const p = parsed[i]; const front = k === 1 ? parsed[2] : null; const s = Object.assign({}, DEFAULT_SETTINGS, { directDns: '10.0.2.3' }, v);
+    const c = { p: p.raw, front: front ? front.raw : '', settings: v, option: share.option(s) };
+    if (genX.supports(p) && (!front || genX.supports(front))) c.xray = genX.buildXray(p, s, { mixedPort: 20001, relayPort: 20002, relayPort2: 20003, listen: '127.0.0.1', dnsHijack: true, front, share: share.option(s) });
+    const inner = front ? require('../src/main/coresel').innerOf(p) : p;
+    if (genS.supports(inner) && (!front || genS.supports(front))) c.singbox = genS.buildSingbox(p, s, { mixedPort: 20001, clashPort: 0, tun: false, ruleSetDir, serverDomains: [(front || p).address], listen: '127.0.0.1', noAutoDetect: true, front, share: share.option(s) });
+    out.share.push(JSON.parse(JSON.stringify(c)));
+  }
+  out.shareLinks = [['192.168.1.20', 10810, 'paradis', 'ab12cd34', 'Paradis'], ['10.0.0.7', 23456, '', '', 'Paradis'], ['192.168.43.1', 10810, 'u', 'p', 'پارادیس من']].map((a) => ({ args: a, link: share.link(...a), parsed: (() => { const q = parser.parseLink(share.link(...a)); return [q.protocol, q.address, q.port, q.username || '', q.password || '', q.name]; })() }));
+  out.shareRank = [[['wlan0', '192.168.1.20'], ['rmnet_data0', '10.20.30.40'], ['tun0', '172.19.0.1'], ['lo', '127.0.0.1'], ['ap0', '192.168.43.1'], ['eth0', '10.0.0.5'], ['x', '169.254.1.1'], ['wlan1', '172.20.1.4'], ['p2p0', '100.64.0.9']]].map((list) => ({ list, want: ['192.168.1.20', '192.168.43.1', '10.0.0.5', '172.20.1.4', '100.64.0.9'] }));
+}
+// leak test: the same verdicts on both platforms
+out.leak = [];
+{
+  const leak = require('../src/main/leak');
+  const real = { ip: '5.1.1.1', country: 'Iran', code: 'IR' }; const seen = { ip: '9.9.9.9', country: 'Germany', code: 'DE' };
+  const base = { real, seen, seenV6: '', localV6: [], dns: [{ ip: '1.2.3.4', country: 'Germany', org: 'Cloudflare' }] };
+  const cases = [{}, { seen: real }, { seen: null }, { real: null }, { real: null, seen: null, dns: [] }, { seenV6: '2001:db8::1', localV6: ['2001:0db8:0:0:0:0:0:1'] }, { seenV6: '2a01:4f8::5', localV6: ['2001:db8::1', 'fe80::1%wlan0'] }, { localV6: ['2001:db8::1'] },
+    { dns: [{ ip: '1.2.3.4', country: 'Germany', org: '' }, { ip: '5.5.5.5', country: 'Iran', org: 'ISP' }] }, { dns: [{ ip: '5.5.5.5', country: 'Iran', org: '' }], seen: { ip: '5.9.9.9', country: 'Iran', code: 'IR' } }, { dns: [{ ip: '5.5.5.5', country: 'x', code: 'ir' }] }, { dns: [{ ip: '5.1.1.1', country: '' }] }, { dns: [] },
+    { dns: [{ ip: '1.1.1.1', country: 'Germany' }, { ip: '1.1.1.1', country: 'Germany' }, { ip: '', country: 'Iran' }] }, { real: { ip: '5.1.1.1', country: '', code: '' }, dns: [{ ip: '7.7.7.7', country: 'Iran' }] }, { real: { ip: '5.1.1.1', country: 'IRAN', code: '' }, seen: { ip: '9.9.9.9', country: '', code: '' }, dns: [{ ip: '7.7.7.7', country: 'iran' }] }];
+  for (const c of cases) { const m = Object.assign({}, base, c); if (m.seenV6 === '') m.seenV6 = null; out.leak.push(JSON.parse(JSON.stringify({ m, want: leak.judge(m) }))); }
+  out.leakParse = { v4: ['{"status":"success","country":"Iran","countryCode":"ir","query":"5.1.1.1"}', ' 8.8.8.8\n', '<html>', '{"status":"fail"}', '999.1', ''].map((x) => ({ input: x, want: leak.parseV4(x) })), v6: ['2A01:4F8::1\n', '1.2.3.4', '', 'nope'].map((x) => ({ input: x, want: leak.parseV6(x) })), dns: ['{"dns":{"geo":"United States - Google LLC","ip":"172.253.2.27"}}', '{"dns":{"geo":"Iran","ip":"5.5.5.5"}}', '{"dns":{}}', 'x', '{"edns":{"ip":"1.1.1.1"}}'].map((x) => ({ input: x, want: leak.parseDns(x) })), norm: ['2001:db8::1', '2001:0DB8:0:0:0:0:0:1', '::1', 'fe80::1%wlan0', '2a01:4f8:0:0:0:0:0:5', '::'].map((x) => ({ input: x, want: leak.norm6(x) })) };
+}
 // access lines of Xray -> rows of the connection list
 out.access = ['2026/12/30 23:43:37.5 from tcp:127.0.0.1:5 accepted tcp:192.0.2.2:18080 [mixed-in >> proxy]', 'x from 127.0.0.1:5 accepted //A.example.com:443 [mixed-in -> direct]', 'x accepted http://a.example.com/x?y=1:2 [mixed-in -> block]', 'x accepted udp:1.1.1.1:53 [mixed-in -> dns-out]', 'x accepted tcp:a:1 [direct-in -> direct]', 'x accepted tcp:[2001:db8::1]:443 [mixed-in -> proxy]', 'nothing'].map((input) => ({ input, row: require('../src/main/connlog').parseAccess(input) }));
 for (const n of ['🇩🇪 Server 1', 'Frankfurt-02', 'NL | Amsterdam', 'آلمان ۲', 'tehran-direct', 'US-East', 'My IP TV', 'fast server', 'Hong Kong 3', '[TR] x', 'uk_london', 'vip-SG-01', 'GB premium', '🇺🇸🇩🇪 multi', 'server.de.example', 'ID server']) out.names.push({ name: n, country: geo.fromName(n) });

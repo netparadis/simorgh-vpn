@@ -109,6 +109,36 @@ object FixtureCheck {
         val sb = batch.a("singboxInputs")!!.mapIndexed { i, raw -> XrayConfig.BatchItem(LinkParser.parseMany(raw.toString()).profiles[0], 23000 + i, 24000 + i) }
         check("batch.singbox", batch["singbox"], SingboxConfig.buildBatch(sb, s, "10.0.2.3"))
 
+        // sharing with other devices
+        for ((n, item) in fx.a("share")!!.withIndex()) {
+            item as JObj
+            val p = LinkParser.parseMany(item.s("p")).profiles[0]
+            val front = if (item.s("front").isEmpty()) null else LinkParser.parseMany(item.s("front")).profiles[0]
+            val ss = JObj(Settings.defaults()); ss["directDns"] = "10.0.2.3"; for ((k, v) in item.o("settings")!!) ss[k] = v
+            val label = "share#$n"
+            val opt = com.simorgh.vpn.core.Share.option(ss)
+            check("$label.option", item["option"], opt)
+            if (item.containsKey("xray")) check("$label.xray", item["xray"], XrayConfig.build(p, ss, XrayConfig.Options(mixedPort = 20001, relayPort = 20002, relayPort2 = 20003, listen = "127.0.0.1", dnsHijack = true, front = front, share = opt)))
+            if (item.containsKey("singbox")) check("$label.singbox", item["singbox"], SingboxConfig.build(p, ss, SingboxConfig.Options(mixedPort = 20001, ruleSetDir = ruleSetDir, haveSet = { have.contains(it) }, serverDomains = listOf((front ?: p).s("address")), listen = "127.0.0.1", noAutoDetect = true, front = front, share = opt)))
+        }
+        for (item in fx.a("shareLinks")!!) {
+            item as JObj; val a = item.a("args")!!
+            val link = com.simorgh.vpn.core.Share.link(a[0].toString(), (a[1] as Number).toInt(), a[2].toString(), a[3].toString(), a[4].toString())
+            check("shareLink(${a[0]})", item.s("link"), link)
+            val q = LinkParser.parseLink(link)
+            check("shareLink(${a[0]}).parsed", item["parsed"], com.simorgh.vpn.core.jarr(q.s("protocol"), q.s("address"), q.i("port"), q.s("username"), q.s("password"), q.s("name")))
+        }
+        for (item in fx.a("shareRank")!!) { item as JObj; check("shareRank", item["want"], JArr(com.simorgh.vpn.core.Share.rank(item.a("list")!!.map { (it as JArr)[0].toString() to it[1].toString() }))) }
+        check("share password", true, Regex("^[a-hj-km-np-z2-9]{8}$").matches(com.simorgh.vpn.core.Share.newPassword()))
+        // leak test verdicts
+        for ((n, item) in fx.a("leak")!!.withIndex()) { item as JObj; check("leak#$n", item["want"], com.simorgh.vpn.core.Leak.judge(item.o("m")!!)) }
+        fx.o("leakParse")!!.let { lp ->
+            for (item in lp.a("v4")!!) { item as JObj; check("leak.v4(${item.s("input").take(20)})", item["want"], com.simorgh.vpn.core.Leak.parseV4(item.s("input"))) }
+            for (item in lp.a("v6")!!) { item as JObj; check("leak.v6(${item.s("input").take(20)})", item["want"], com.simorgh.vpn.core.Leak.parseV6(item.s("input"))) }
+            for (item in lp.a("dns")!!) { item as JObj; check("leak.dns(${item.s("input").take(20)})", item["want"], com.simorgh.vpn.core.Leak.parseDns(item.s("input"))) }
+            for (item in lp.a("norm")!!) { item as JObj; check("leak.norm(${item.s("input")})", item.s("want"), com.simorgh.vpn.core.Leak.norm6(item.s("input"))) }
+        }
+
         for ((n, item) in fx.a("chains")!!.withIndex()) {
             item as JObj
             val p = LinkParser.parseLink(item.s("p"))
