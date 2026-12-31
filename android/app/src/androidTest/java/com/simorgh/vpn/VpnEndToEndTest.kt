@@ -427,8 +427,13 @@ class VpnEndToEndTest {
                 assertTrue("[chain/$core] the first server was asked to reach the second one ($hops0 -> $hops1)", hops1 > hops0)
                 // the connection list names the site and its route
                 main { Nav.go("settings"); Nav.open("conns") }
-                shell("sh /data/local/tmp/simorgh-fetch.sh")
-                val rows = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.connections() }
+                // sing-box only lists connections that are open at that moment: ask while traffic is flowing
+                val traffic = Thread { repeat(5) { shell("sh /data/local/tmp/simorgh-fetch.sh") } }
+                traffic.start()
+                var rows = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.connections() }
+                val until = System.currentTimeMillis() + 25000
+                while (!rows.any { it.route == "proxy" } && System.currentTimeMillis() < until) { Thread.sleep(120); rows = runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.connections() } }
+                traffic.join(30000)
                 Logs.add("app", "connections [$core]: " + rows.take(8).joinToString { "${it.host}:${it.port} ${it.route} x${it.n}" })
                 assertTrue("[$core] connection list has entries through the VPN: ${rows.size}", rows.any { it.route == "proxy" })
                 if (core == "xray") assertTrue("[$core] sites are shown by name", rows.any { it.host.any { c -> c in 'a'..'z' } })
