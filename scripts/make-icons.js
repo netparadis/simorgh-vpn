@@ -32,6 +32,13 @@ function ico(images) {
 
 fs.mkdirSync(img, { recursive: true });
 fs.writeFileSync(path.join(img, 'icon.png'), png(logo(), 256));
+// macOS: the same logo with the margin the Dock expects, packed as .icns (PNG entries)
+{
+  const mac = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">${logo().replace('width="256" height="256"', 'x="100" y="100" width="824" height="824"')}</svg>`;
+  const entries = [['icp4', 16], ['icp5', 32], ['ic11', 32], ['ic12', 64], ['ic07', 128], ['ic13', 256], ['ic08', 256], ['ic14', 512], ['ic09', 512], ['ic10', 1024]].map(([type, size]) => { const data = png(mac, size); const h = Buffer.alloc(8); h.write(type, 0, 'ascii'); h.writeUInt32BE(data.length + 8, 4); return Buffer.concat([h, data]); });
+  const body = Buffer.concat(entries); const head = Buffer.alloc(8); head.write('icns', 0, 'ascii'); head.writeUInt32BE(body.length + 8, 4);
+  fs.writeFileSync(path.join(img, 'icon.icns'), Buffer.concat([head, body]));
+}
 fs.writeFileSync(path.join(img, 'icon.ico'), ico([256, 64, 48, 32, 16].map((size) => ({ size, data: png(logo(), size) }))));
 // tray: the logo with a status light; taskbar: the light alone, shown as an overlay on the button
 for (const [name, color] of [['on', GREEN], ['off', RED], ['busy', AMBER]]) {

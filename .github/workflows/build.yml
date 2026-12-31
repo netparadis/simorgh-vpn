@@ -2,7 +2,7 @@ name: Build & Test
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'desk-**']
     paths-ignore:
       - 'android/**'
       - '.github/workflows/android.yml'
@@ -62,13 +62,14 @@ jobs:
         run: node test/unit.js
       - name: End-to-end protocol tests (real Xray + sing-box)
         run: node test/e2e.js
-      - name: Windows integration tests (system proxy, TUN, split tunneling, kill switch)
+      - name: Windows integration tests (start with Windows, system proxy, TUN, sharing, leak test, split tunneling, kill switch)
         run: node test/windows.js
       - name: Restore firewall (safety net)
         if: always()
         shell: pwsh
         run: |
           Get-NetFirewallRule -DisplayName 'Simorgh KS*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+          Get-NetFirewallRule -DisplayName 'Paradis Share' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
           Set-NetFirewallProfile -All -DefaultOutboundAction Allow
       - name: Package portable app
         run: node scripts/pack.js
@@ -82,7 +83,7 @@ jobs:
           $env:SIMORGH_DATA = Join-Path $env:RUNNER_TEMP 'shots-data'
           $out = Join-Path $env:GITHUB_WORKSPACE 'screenshots'
           $p = Start-Process -FilePath 'dist\Paradis\Paradis.exe' -ArgumentList "--screenshots=$out" -PassThru
-          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw 'screenshot run timed out' }
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); throw 'screenshot run timed out' }
           Get-Content (Join-Path $out 'result.json')
           $r = Get-Content (Join-Path $out 'result.json') | ConvertFrom-Json
           if (-not $r.ok) { throw 'UI walk-through failed' }
@@ -138,3 +139,106 @@ jobs:
           if ($LASTEXITCODE -ne 0) { gh release create $tag --title "Paradis $env:VERSION" --notes-file extras/RELEASE-NOTES.md --target $env:GITHUB_SHA 2>$null | Out-Null }
           gh release upload $tag $zip --clobber
           if ($LASTEXITCODE -ne 0) { Start-Sleep -Seconds 20; gh release upload $tag $zip --clobber; if ($LASTEXITCODE -ne 0) { exit 1 } }
+
+  mac:
+    name: macOS build, tests & installer (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run assets
+      - name: Download cores
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node scripts/fetch-cores.js
+          file cores/xray cores/sing-box
+          test "$(uname -m)" = "${{ matrix.arch == 'arm64' && 'arm64' || 'x86_64' }}"
+      - name: Unit tests
+        run: node test/unit.js
+      - name: End-to-end protocol tests (real Xray + sing-box)
+        run: node test/e2e.js
+      - name: macOS integration tests (system proxy, sharing, leak test, open at login)
+        run: node test/mac.js
+      - name: Restore system proxy (safety net)
+        if: always()
+        run: |
+          networksetup -listallnetworkservices | tail -n +2 | grep -v '^\*' | while read -r s; do
+            networksetup -setwebproxystate "$s" off; networksetup -setsecurewebproxystate "$s" off; networksetup -setsocksfirewallproxystate "$s" off
+          done
+      - name: Package the app and build the disk image
+        run: node scripts/pack.js
+      - name: Install from the disk image the way a user does
+        run: |
+          DMG=$(ls dist/Paradis-*-mac-${{ matrix.arch }}.dmg)
+          hdiutil attach "$DMG" -nobrowse -mountpoint /Volumes/ParadisCI
+          ls -la /Volumes/ParadisCI
+          test -L /Volumes/ParadisCI/Applications
+          test "$(readlink /Volumes/ParadisCI/Applications)" = "/Applications"
+          ditto /Volumes/ParadisCI/Paradis.app /Applications/Paradis.app
+          hdiutil detach /Volumes/ParadisCI
+          codesign --verify --deep --strict --verbose=2 /Applications/Paradis.app
+          file /Applications/Paradis.app/Contents/MacOS/Paradis /Applications/Paradis.app/Contents/Resources/cores/xray /Applications/Paradis.app/Contents/Resources/cores/sing-box
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleIdentifier' /Applications/Paradis.app/Contents/Info.plist
+          /Applications/Paradis.app/Contents/Resources/cores/xray version | head -1
+          /Applications/Paradis.app/Contents/Resources/cores/sing-box version | head -1
+      - name: Smoke test the installed app
+        run: node test/app-smoke.js /Applications/Paradis.app/Contents/MacOS/Paradis
+      - name: The installed app keeps its data in Application Support and its bundle untouched
+        run: |
+          rm -rf "$HOME/Library/Application Support/Paradis"
+          /Applications/Paradis.app/Contents/MacOS/Paradis --hidden &
+          PID=$!
+          for i in $(seq 1 30); do test -f "$HOME/Library/Application Support/Paradis/config.json" && break; sleep 1; done
+          sleep 4
+          kill $PID || true
+          sleep 2
+          test -f "$HOME/Library/Application Support/Paradis/config.json"
+          test ! -e /Applications/Paradis.app/Contents/MacOS/data
+          codesign --verify --deep --strict /Applications/Paradis.app
+          echo "data folder ok, bundle signature intact"
+      - name: UI walk-through and screenshots (installed app)
+        run: |
+          export SIMORGH_DATA="$RUNNER_TEMP/shots-data"
+          OUT="$GITHUB_WORKSPACE/screenshots-mac"
+          /Applications/Paradis.app/Contents/MacOS/Paradis "--screenshots=$OUT" &
+          PID=$!
+          for i in $(seq 1 300); do test -f "$OUT/result.json" && break; sleep 1; done
+          sleep 2; kill $PID 2>/dev/null || true
+          cat "$OUT/result.json"; echo
+          node -e "const r=require(process.argv[1]); if(!r.ok) { console.error('UI walk-through failed'); process.exit(1) } if((r.errors||[]).length) { console.error('renderer errors', r.errors); process.exit(1) }" "$OUT/result.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Paradis-mac-${{ matrix.arch }}
+          path: dist/Paradis-*-mac-${{ matrix.arch }}.dmg
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-mac-${{ matrix.arch }}
+          path: screenshots-mac
+          if-no-files-found: ignore
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          TAG="v$V"
+          DMG="dist/Paradis-$V-mac-${{ matrix.arch }}.dmg"
+          # the Windows and Android workflows publish to the same release: whoever comes first creates it
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Paradis $V" --notes-file extras/RELEASE-NOTES.md --target "$GITHUB_SHA" >/dev/null 2>&1 || true
+          gh release upload "$TAG" "$DMG" --clobber || { sleep 20; gh release upload "$TAG" "$DMG" --clobber; }

@@ -64,8 +64,9 @@ async function current(names) {
   if (isMac) {
     try {
       const x = fs.readFileSync(agentFile(n.agent), 'utf8');
-      const all = [...x.matchAll(/<string>([^<]*)<\/string>/g)].map((m) => m[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
-      return { run: { exe: all[1] || '', args: all.slice(2).join(' ') }, task: null };
+      const arr = (/<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(x) || [])[1] || '';
+      const all = [...arr.matchAll(/<string>([^<]*)<\/string>/g)].map((m) => m[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+      return { run: all.length ? { exe: all[0], args: all.slice(1).join(' ') } : null, task: null };
     } catch { return { run: null, task: null }; }
   }
   if (!isWin) return { run: null, task: null };
@@ -113,7 +114,7 @@ async function createTask(exe, arg, n) {
 /**
  * Registers the app to start at logon. Returns { ok, kind: 'task' | 'run' | 'agent' }.
  * @param exe full path of the executable
- * @param o { arg, name, task, agent } - other names are only used by the tests
+ * @param o { arg, name, task, agent, forceRun } - other names (and forcing the plain entry) are only used by the tests
  */
 async function enable(exe, o) {
   const n = Object.assign({ name: NAME, task: TASK, arg: ARG }, o);
@@ -125,7 +126,7 @@ async function enable(exe, o) {
     } catch (e) { return { ok: false, error: String(e.message || e) }; }
   }
   if (!isWin) return { ok: false };
-  if (await isAdmin()) {
+  if (!n.forceRun && await isAdmin()) {
     if (await createTask(exe, n.arg, n)) {
       const st = await current(n);
       if (st.task && same(st.task.exe, exe)) {

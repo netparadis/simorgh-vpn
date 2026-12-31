@@ -46,6 +46,11 @@ async function main() {
   const settings = { mode: 'proxy', core: 'xray', mixedPort: 0, bypassLan: true, bypassIran: true, blockAds: false, sniffing: true, logLevel: 'warning', autoReconnect: false, remoteDns: 'https://1.1.1.1/dns-query', directDns: 'local', killSwitch: false, ksAllowLan: true, splitMode: 'off', splitApps: [], tunStack: 'mixed', tunMtu: 9000, strictRoute: true };
   const state = {};
   const engine = new Engine({ coresDir, runDir: path.join(tmp, 'run'), appExeName: '' }, () => settings, { get: (k) => state[k], set: (k, v) => { state[k] = v; } });
+  // sharing is on for the whole run: the extra door must work in every mode
+  Object.assign(settings, { share: true, sharePort: 10810, shareAuth: false });
+  const leak = require('../src/main/leak');
+  const lan = (require('../src/main/share').lanAddresses()[0] || { address: '127.0.0.1' }).address;
+  const viaShare = (port) => new Promise((resolve) => { const rq = require('http').get({ host: lan, port, path: URL204, agent: false, timeout: 8000 }, (r) => { r.resume(); resolve(r.statusCode); }); rq.on('timeout', () => rq.destroy(new Error('timeout'))); rq.on('error', (e) => resolve(e.message)); });
   const dump = () => console.log(engine.logs.slice(-14).map((l) => '       ' + l.text).join('\n'));
 
   try {
@@ -55,6 +60,55 @@ async function main() {
     ok('system proxy set', s1.ok && now.enable === 1 && now.server === '127.0.0.1:23456', JSON.stringify(now));
     await sysproxy.restore(s1.prev); const after = await sysproxy.get();
     ok('system proxy restore', after.enable === before.enable && (after.server || '') === (before.enable ? before.server : ''), JSON.stringify(after));
+
+    // ---- A2. start with the computer: the entry must survive spaces, Persian letters and '&' in the path,
+    //          really start the program, and repair itself when the app is moved
+    {
+      const autostart = require('../src/main/autostart');
+      const names = { name: 'ParadisCiTest', task: 'Paradis CI Autostart' };
+      const mk = (sub) => { const d = path.join(tmp, sub); fs.mkdirSync(d, { recursive: true }); const f = path.join(d, 'Paradis Test.cmd'); fs.writeFileSync(f, '@echo off\r\necho started %1> "%~dp0started.txt"\r\n'); return { dir: d, exe: f, mark: path.join(d, 'started.txt') }; };
+      const one = mk('برنامه های من & co'); const two = mk('moved here');
+      const started = async (x) => { for (let i = 0; i < 40; i++) { if (fs.existsSync(x.mark)) return fs.readFileSync(x.mark, 'utf8').trim(); await nu.sleep(250); } return ''; };
+      await autostart.disable(names);
+      if (admin) {
+        const e1 = await autostart.enable(one.exe, names); const c1 = await autostart.current(names);
+        ok('autostart: logon task registered', e1.ok && e1.kind === 'task' && !!c1.task && c1.task.exe === one.exe && c1.task.args === '--autostart' && !c1.run, JSON.stringify([e1, c1]));
+        const xml = await ps(`[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Export-ScheduledTask -TaskName '${names.task}')`);
+        ok('autostart: task is not held back by battery, time limit or priority', /<DisallowStartIfOnBatteries>false</.test(xml.out) && /<ExecutionTimeLimit>PT0S</.test(xml.out) && /<Priority>4</.test(xml.out) && /<RunLevel>HighestAvailable</.test(xml.out) && /<LogonTrigger>/.test(xml.out), xml.out.length + ' chars');
+        const r1 = cp.spawnSync('schtasks', ['/Run', '/TN', names.task], { encoding: 'utf8' });
+        ok('autostart: the task really starts the program', r1.status === 0 && (await started(one)) === 'started --autostart', JSON.stringify([r1.status, await started(one)]));
+        const same = await autostart.sync(true, one.exe, names);
+        ok('autostart: nothing to repair when the entry is right', same.ok && same.changed === false && same.kind === 'task', JSON.stringify(same));
+        const moved = await autostart.sync(true, two.exe, names); const c2 = await autostart.current(names);
+        ok('autostart: repaired after the app was moved', moved.ok && moved.changed === true && c2.task && c2.task.exe === two.exe, JSON.stringify([moved, c2]));
+        cp.spawnSync('schtasks', ['/Run', '/TN', names.task]);
+        ok('autostart: the repaired task starts the new copy', (await started(two)) === 'started --autostart');
+        await autostart.disable(names);
+      }
+      // the plain per-user entry (what a session without administrator rights gets)
+      const e2 = await autostart.enable(one.exe, Object.assign({ forceRun: true }, names)); const c3 = await autostart.current(names);
+      ok('autostart: Run entry registered', e2.ok && e2.kind === 'run' && !!c3.run && c3.run.exe === one.exe && c3.run.args === '--autostart', JSON.stringify([e2, c3]));
+      try { fs.unlinkSync(one.mark); } catch { /* none */ }
+      const val = (await ps(`[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-ItemPropertyValue -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name '${names.name}'`)).out.trim();
+      // Windows starts Run entries by handing the stored line to the shell, exactly like this
+      cp.spawnSync('cmd.exe', ['/d', '/s', '/c', '"' + val + '"'], { windowsVerbatimArguments: true, windowsHide: true });
+      ok('autostart: the Run entry really starts the program', (await started(one)) === 'started --autostart', val);
+      // an entry written by an older version (other flag) counts as out of date
+      cp.spawnSync('reg', ['add', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', names.name, '/t', 'REG_SZ', '/d', `"${one.exe}" --hidden`, '/f']);
+      const old = await autostart.sync(true, one.exe, names); const c4 = await autostart.current(names);
+      ok('autostart: an entry from an older version is rewritten', old.changed === true && ((c4.task && c4.task.args === '--autostart') || (c4.run && c4.run.args === '--autostart')), JSON.stringify([old, c4]));
+      const off = await autostart.sync(false, one.exe, names); const c5 = await autostart.current(names);
+      ok('autostart: switched off removes every entry', off.ok && !c5.run && !c5.task, JSON.stringify(c5));
+    }
+
+    // ---- A3. sharing: the firewall rule that lets other devices in
+    if (admin) {
+      const share = require('../src/main/share');
+      const f0 = await share.fwStatus(45678);
+      const f1 = await share.fwAllow(45678); const f2 = await share.fwStatus(45678); const f3 = await share.fwStatus(45679);
+      await share.fwRemove(); const f4 = await share.fwStatus(45678);
+      ok('sharing: firewall rule added, checked by port, removed', !f0.ok && f1.ok && f2.ok && !f3.ok && !f4.ok, JSON.stringify([f0, f1, f2, f3, f4]));
+    }
 
     // ---- B. proxy mode through the engine
     for (const core of ['xray', 'singbox']) {
@@ -68,6 +122,12 @@ async function main() {
         const h = await tryReq('https://www.cloudflare.com/cdn-cgi/trace', { proxyPort: st.port });
         ok(`proxy mode [${core}] https`, h.status === 200, 'status ' + h.status);
         if (core === 'xray') { const info = await netinfo.ipInfo(st.port); ok('exit IP lookup', !!(info && info.ip), info ? `${info.countryCode} ${info.isp}` : 'null'); }
+        const sh = await viaShare(st.sharePort);
+        ok(`proxy mode [${core}] shared door on ${lan}:${st.sharePort}`, st.sharePort > 0 && sh === 204, 'status ' + sh);
+        // leak test on the road ordinary programs take: a separate process that follows the system proxy
+        const a0 = accepted(); const lk = await leak.run({ connected: true, mode: 'proxy', port: st.port, directPort: engine.directPort });
+        await nu.sleep(400);
+        ok(`proxy mode [${core}] leak test runs through the system`, lk.road === 'system' && !!lk.ip.seen && lk.dns.servers.length > 0 && accepted() > a0, JSON.stringify({ road: lk.road, ip: lk.ip, v6: lk.v6.state, dns: lk.dns, accepted: accepted() - a0 }));
       } catch (e) { ok(`proxy mode [${core}] connect`, false, (e.detail || e.message)); dump(); }
       await engine.disconnect();
       const reg2 = await sysproxy.get();
@@ -90,6 +150,11 @@ async function main() {
         ok(`tun [${core}] dns + https`, h.status === 200, 'status ' + h.status + ' ' + (h.error || ''));
         await nu.sleep(500);
         ok(`tun [${core}] traffic reached the server`, accepted() > a0, `accepted +${accepted() - a0}`);
+        const sh = await viaShare(st.sharePort);
+        ok(`tun [${core}] shared door on ${lan}:${st.sharePort}`, st.sharePort > 0 && sh === 204, 'status ' + sh);
+        const a1 = accepted(); const lk = await leak.run({ connected: true, mode: 'tun', port: st.port, directPort: engine.directPort });
+        await nu.sleep(400);
+        ok(`tun [${core}] leak test runs through the tunnel`, lk.road === 'system' && !!lk.ip.seen && lk.dns.servers.length > 0 && accepted() > a1, JSON.stringify({ ip: lk.ip, v6: lk.v6.state, dns: lk.dns, accepted: accepted() - a1 }));
         if (r.status !== 204) dump();
       } catch (e) { ok(`tun [${core}] connect`, false, (e.detail || e.message)); dump(); }
       await engine.disconnect();

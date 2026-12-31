@@ -89,8 +89,8 @@ async function run({ usage, win, engine, store, dir, pushData, app }) {
     await clip.writeImage(nativeImage.createFromDataURL(await QR.toDataURL(link2, { margin: 2, width: 420 })));
     const r2 = await js("window.api.invoke('import:clipboard')");
     checks.pasteQrImage = !!(r2 && r2.added === 1) && count() === n0 + 1;
-    // QR code visible on screen (shown in a separate window)
-    try {
+    // QR code visible on screen (shown in a separate window); macOS would stop to ask for screen-recording permission
+    if (process.platform !== 'darwin') try {
       const { BrowserWindow } = require('electron');
       const link3 = `trojan://scr@screen.example.net:443?sni=screen.example.net#Screen%20QR`;
       const qw = new BrowserWindow({ width: 460, height: 480, x: 560, y: 40, frame: false, alwaysOnTop: true, backgroundColor: '#ffffff' });

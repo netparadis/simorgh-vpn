@@ -11,8 +11,10 @@ const cp = require('child_process');
 
 const XRAY_VERSION = process.env.XRAY_VERSION || 'v26.12.22';
 const SINGBOX_VERSION = process.env.SINGBOX_VERSION || 'v1.14.11';
-const platform = process.argv.includes('--linux') ? 'linux' : process.argv.includes('--windows') ? 'win32' : process.platform;
+const platform = process.argv.includes('--linux') ? 'linux' : process.argv.includes('--windows') ? 'win32' : process.argv.includes('--mac') ? 'darwin' : process.platform;
 const isWin = platform === 'win32';
+const isMac = platform === 'darwin';
+const arm = (process.argv.includes('--arm64') || process.arch === 'arm64') && !process.argv.includes('--x64');
 const root = path.join(__dirname, '..');
 const cores = path.join(root, 'cores');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'simorgh-cores-'));
@@ -54,7 +56,7 @@ const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
   const notes = [];
   // ---- Xray
   const xr = await release('XTLS/Xray-core', XRAY_VERSION);
-  const xName = isWin ? 'Xray-windows-64.zip' : 'Xray-linux-64.zip';
+  const xName = isWin ? 'Xray-windows-64.zip' : isMac ? (arm ? 'Xray-macos-arm64-v8a.zip' : 'Xray-macos-64.zip') : 'Xray-linux-64.zip';
   const xa = xr.assets.find((a) => a.name === xName);
   if (!xa) throw new Error('Xray asset not found: ' + xName);
   const xb = await retry(() => get(xa.browser_download_url));
@@ -66,7 +68,7 @@ const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
   notes.push(`Xray-core ${xr.tag_name}  ${xName}  sha256=${sha(xb)}`);
   // ---- sing-box
   const sr = await release('SagerNet/sing-box', SINGBOX_VERSION);
-  const re = isWin ? /^sing-box-[\d.]+-windows-amd64\.zip$/ : /^sing-box-[\d.]+-linux-amd64\.tar\.gz$/;
+  const re = isWin ? /^sing-box-[\d.]+-windows-amd64\.zip$/ : isMac ? (arm ? /^sing-box-[\d.]+-darwin-arm64\.tar\.gz$/ : /^sing-box-[\d.]+-darwin-amd64\.tar\.gz$/) : /^sing-box-[\d.]+-linux-amd64\.tar\.gz$/;
   const sa = sr.assets.find((a) => re.test(a.name));
   if (!sa) throw new Error('sing-box asset not found; assets: ' + sr.assets.map((a) => a.name).join(', '));
   const sb = await retry(() => get(sa.browser_download_url));
