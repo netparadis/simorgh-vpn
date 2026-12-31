@@ -1,6 +1,6 @@
 {
   "name": "simorgh",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "description": "Portable Windows client for Xray-core and sing-box",
   "main": "src/main/main.js",
   "scripts": {

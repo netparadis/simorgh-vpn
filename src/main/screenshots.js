@@ -164,6 +164,17 @@ async function run({ usage, win, engine, store, dir, pushData, app }) {
       wc.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, x: 120, y: box.y }); for (let x = 140; x <= 480; x += 20) { wc.sendInputEvent({ type: 'mouseMove', x, y: box.y, modifiers: ['leftButtonDown'] }); await wait(10); } wc.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, x: 480, y: box.y }); await wait(300);
       checks.chipsDrag = (await js("document.querySelector('#chips').scrollLeft")) < -200 && (await js('window.__ui.state.filter')) === 'all';
       await click(await js("(()=>{const r=[...document.querySelectorAll('#chips .chip')].pop().getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()"));
+      // nothing but the row itself may move: the window's own containers must stay at zero, in both languages and at any width
+      const shifted = "[document.scrollingElement,...document.querySelectorAll('*')].filter(e=>e.scrollLeft&&e.id!=='chips'&&!e.closest('#chips')).map(e=>(e.id||e.className||e.tagName)+':'+e.scrollLeft)";
+      const moved = [];
+      for (const lang of ['en', 'fa']) {
+        store.settings.language = lang; pushData(); await wait(500);
+        const count = await js("document.querySelectorAll('#chips .chip').length");
+        for (let i = 0; i < count; i++) for (const n of [i, count - 1 - i]) { await js(`document.querySelectorAll('#chips .chip')[${n}].click()`); await wait(120); const m = await js(shifted); if (m.length) moved.push(lang + n + ' ' + m); }
+        for (const v of ['home', 'subs', 'settings', 'locations']) { await js(`window.__ui.go('${v}')`); await wait(250); const m = await js(shifted); if (m.length) moved.push(lang + v + ' ' + m); }
+      }
+      checks.windowNeverShifts = !moved.length; if (moved.length) console.log('shifted', JSON.stringify(moved.slice(0, 6)));
+      await js("[...document.querySelectorAll('#chips .chip')].pop().click()"); await wait(400); await shot('22b-last-filter');
       checks.chipsClick = (await js('window.__ui.state.filter')) === 'mine' && await js(vis);
       await js("window.__ui.state.filter='all'; window.__ui.go('locations')"); await wait(400);
       // chain: menu -> picker -> stored, shown in the list, removable

@@ -39,7 +39,8 @@ html[data-theme='light'] {
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { height: 100%; margin: 0; overflow: hidden; }
+/* clip, not hidden: a hidden container can still be scrolled by focus or script, which pushes the whole window aside */
+html, body { height: 100%; margin: 0; overflow: hidden; overflow: clip; }
 body { font-family: var(--font); background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.55; user-select: none; -webkit-font-smoothing: antialiased; }
 button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; padding: 0; }
 input, textarea, select { font: inherit; color: inherit; }
@@ -53,7 +54,7 @@ input, textarea, select { font: inherit; color: inherit; }
 .hidden { display: none !important; }
 
 /* ---------- shell ---------- */
-.app { height: 100vh; display: flex; flex-direction: column; position: relative; background: var(--sky); overflow: hidden; }
+.app { height: 100vh; display: flex; flex-direction: column; position: relative; background: var(--sky); overflow: clip; }
 .titlebar { height: 34px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; -webkit-app-region: drag; position: relative; z-index: 30; }
 .titlebar .tb-title { font-size: 11.5px; color: var(--muted); font-weight: 600; letter-spacing: .02em; padding: 0 6px; display: flex; gap: 6px; align-items: center; }
 .tb-badge { font-size: 10px; padding: 1px 7px; border-radius: 20px; background: var(--amber-soft); color: var(--amber-text); font-weight: 700; }

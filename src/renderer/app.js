@@ -507,7 +507,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
     if (hasMine && subs.length) chips.push(['mine', t('myConfigs')]);
     $('#chips').innerHTML = chips.length > 1 ? chips.map(([k, l]) => `<button class="chip ${S.filter === k ? 'active' : ''}" data-act="filter" data-v="${esc(k)}">${esc(l)}</button>`).join('') : '';
     $('#chips').style.display = chips.length > 1 ? '' : 'none';
-    if (S.chipShown !== S.filter || !$('#chips').dataset.seen) { S.chipShown = S.filter; $('#chips').dataset.seen = '1'; const a = $('#chips .active'); if (a) a.scrollIntoView({ inline: 'center', block: 'nearest' }); }
+    if (S.chipShown !== S.filter || !$('#chips').dataset.seen) { S.chipShown = S.filter; $('#chips').dataset.seen = '1'; const a = $('#chips .active'); if (a) { const c = $('#chips'); const cr = c.getBoundingClientRect(); const ar = a.getBoundingClientRect(); c.scrollLeft += (ar.left + ar.width / 2) - (cr.left + cr.width / 2); } } // (scrollIntoView would also push the whole window sideways)
     chipEdges();
     const pa = $('#pingAll');
     pa.className = 'head-btn rp' + (S.pingRunning ? ' busy' : ''); pa.innerHTML = S.pingRunning ? `<span class="spinner" style="border-top-color:var(--amber)"></span><span id="pingProg">${t('stop')}${S.pingTotal ? ' · ' + t('pingProgress', { a: num(S.pingTotal - S.pinging.size), b: num(S.pingTotal) }) : ''}</span>` : `${ic('activity')}${t('pingAll')}`;
