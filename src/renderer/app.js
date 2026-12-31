@@ -695,7 +695,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
         <div class="sblock"><label class="field" style="margin:0"><span>${t('aTestUrl')}</span><input class="input ltr" data-k="testUrl" value="${esc(s.testUrl)}"></label></div>
         ${srow('file-text', '', t('aLog'), '', sel('logLevel', [['none', 'none'], ['error', 'error'], ['warning', 'warning'], ['info', 'info'], ['debug', 'debug']], s.logLevel))}</div></div>`;
     } else if (p === 'conns') {
-      h = subHead(t('sConns'), `<button class="head-btn icon" data-act="conns-clear" title="${t('clear')}">${ic('trash-2')}</button>`) + `<div class="chips" style="padding:0 20px 12px">${['all', 'proxy', 'direct', 'block'].map((k) => `<button class="chip ${(S.connFilter || 'all') === k ? 'active' : ''}" data-act="conn-filter" data-v="${k}">${t(k === 'all' ? 'all' : 'route_' + k)}</button>`).join('')}</div><div class="scroll" id="connBox"></div>`;
+      h = subHead(t('sConns'), `<button class="head-btn icon" data-act="conns-clear" title="${t('clear')}">${ic('trash-2')}</button>`) + `<div class="chips" style="padding:0 20px 12px">${['all', 'proxy', 'direct', 'block'].map((k) => `<button class="chip ${(S.connFilter || 'all') === k ? 'active' : ''}" data-act="conn-filter" data-v="${k}">${t(k === 'all' ? 'all' : 'route_' + k)}</button>`).join('')}</div><div style="padding:0 20px 12px"><div class="card">${srow('activity', 'green', t('connLog'), t('connLogD'), sw('connLog', s.connLog !== false))}</div></div><div class="scroll" id="connBox"></div>`;
     } else if (p === 'logs') {
       h = subHead(t('sLogs'), `<button class="head-btn icon" data-act="logs-copy" title="${t('copyAll')}">${ic('copy')}</button><button class="head-btn icon" data-act="logs-clear" title="${t('clear')}">${ic('trash-2')}</button>`) + `<div class="scroll"><div class="logs" id="logBox"></div></div>`;
     } else if (p === 'about') {
@@ -717,7 +717,7 @@ window.addEventListener('unhandledrejection', (e) => window.__errors.push(String
   async function loadConns() {
     const d = await api.invoke('conns:get').catch(() => null); const box = $('#connBox'); if (!box || !d) return;
     const f = S.connFilter || 'all'; const rows = d.rows.filter((r) => f === 'all' || r.route === f).slice(0, 200);
-    if (!rows.length) { box.innerHTML = `<div class="empty"><div class="em-ic">${ic('activity')}</div><b>${t(d.connected ? 'connsEmpty' : 'connsOff')}</b></div>`; return; }
+    if (!rows.length) { box.innerHTML = `<div class="empty"><div class="em-ic">${ic('activity')}</div><b>${t(d.off ? 'connLogOff' : d.connected ? 'connsEmpty' : 'connsOff')}</b></div>`; return; }
     const top = box.scrollTop; const now = Date.now(); const cls = { proxy: 'blue', direct: 'green', block: 'red' };
     box.innerHTML = '<div class="card">' + rows.map((r) => `<div class="conn"><span class="dot ${r.live || now - r.last < 5000 ? 'on' : ''}"></span><div class="conn-main"><b title="${esc(r.host)}">${esc(r.host)}</b><small>${r.proc ? `<bdi>${esc(r.proc)}</bdi>` : ''}<bdi>${esc(r.net)}:${r.port}</bdi>${r.n > 1 ? `<span>×${num(r.n)}</span>` : ''}${r.up + r.down > 0 ? `<bdi>${esc(fmtBytes(r.up + r.down))}</bdi>` : ''}${now - r.last >= 60000 ? `<span>${ago(r.last)}</span>` : ''}</small></div><span class="badge ${cls[r.route]}">${t('route_' + r.route)}</span></div>`).join('') + '</div>';
     box.scrollTop = top;

@@ -177,17 +177,57 @@ private fun Note(text: String, icon: Int = R.drawable.ic_l_info) {
 }
 
 // ---------------------------------------------------------------- main settings tab
+/** An option with all its choices visible in the list itself. */
+@Composable
+private fun SegmentRow(icon: Int, title: String, sub: String, key: String, options: List<Pair<String, String>>) {
+    val cur = App.settings.s(key)
+    Column {
+        Row2(icon, title, sub)
+        Segmented(options, cur, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) { App.setSetting(key, it) }
+    }
+}
+
+/** One of the big buttons for the app's tools. */
+@Composable
+private fun Tool(icon: Int, title: String, sub: String, tint: Color, bg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Card(modifier, onClick = onClick) {
+        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+            Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(bg), contentAlignment = Alignment.Center) { Ic(icon, tint, 19.dp) }
+            Spacer(Modifier.height(10.dp))
+            Txt(title, size = 14.sp, weight = FontWeight.SemiBold, maxLines = 1)
+            Txt(sub, size = 11.5.sp, color = pal.muted, maxLines = 1)
+        }
+    }
+}
+
 @Composable
 fun SettingsScreen() {
     val lang = LocalLang.current
     val s = App.settings
+    val scroll = rememberScrollState()
+    androidx.compose.runtime.SideEffect { Ui.settingsScroll = scroll.value }
     Column(Modifier.fillMaxSize()) {
         TopBar(tr("nav_settings"))
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
-            Group {
-                ChoiceRow(R.drawable.ic_l_cpu, tr("core"), tr("core_sub"), "core", listOf("auto" to tr("core_auto"), "xray" to "Xray", "singbox" to "sing-box"),
-                    mapOf("auto" to tr("core_auto_desc"), "xray" to tr("core_xray_desc"), "singbox" to tr("core_singbox_desc")))
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+            Group(tr("group_connection")) {
+                SegmentRow(R.drawable.ic_l_cpu, tr("core"), tr(when (s.s("core")) { "xray" -> "core_xray_desc"; "singbox" -> "core_singbox_desc"; else -> "core_auto_desc" }), "core",
+                    listOf("auto" to tr("core_auto"), "xray" to "Xray", "singbox" to "sing-box"))
                 Divider()
+                SwitchRow(R.drawable.ic_l_zap, tr("auto_connect"), tr("auto_connect_sub"), "autoConnect")
+                Divider()
+                SwitchRow(R.drawable.ic_l_route, tr("failover"), tr("failover_sub"), "autoFailover")
+            }
+            Txt(tr("group_tools"), size = 12.sp, color = pal.muted, weight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 14.dp, bottom = 8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Tool(R.drawable.ic_l_zap, tr("tool_warp"), tr("tool_warp_sub"), pal.amberText, pal.amberSoft, Modifier.weight(1f)) { Ui.warpSheet = true }
+                Tool(R.drawable.ic_l_gauge, tr("speed_title"), tr("tool_speed_sub"), pal.greenText, pal.greenSoft, Modifier.weight(1f)) { Ui.speedSheet = true }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Tool(R.drawable.ic_l_activity, tr("conns"), tr("tool_conns_sub"), pal.primary, pal.primarySoft, Modifier.weight(1f)) { Nav.open("conns") }
+                Tool(R.drawable.ic_l_chart_no_axes_column, tr("usage_title"), tr("tool_usage_sub"), pal.primary, pal.primarySoft, Modifier.weight(1f)) { Nav.open("usage") }
+            }
+            Group(tr("group_traffic")) {
                 val n = (s.a("splitApps") ?: JArr()).size
                 NavRow(R.drawable.ic_l_split, tr("split_title"), tr("split_sub"), value = when (s.s("splitMode")) {
                     "exclude" -> Strings.get("split_value_exclude", lang).replace("{n}", Fmt.int(n.toLong(), lang))
@@ -195,43 +235,23 @@ fun SettingsScreen() {
                     else -> tr("off")
                 }) { Nav.open("split") }
                 Divider()
-                NavRow(R.drawable.ic_l_lock, tr("killswitch"), tr("killswitch_sub")) { Ui.openVpnSettings?.invoke() }
-                Divider()
-                SwitchRow(R.drawable.ic_l_zap, tr("auto_connect"), tr("auto_connect_sub"), "autoConnect")
-                Divider()
-                SwitchRow(R.drawable.ic_l_route, tr("failover"), tr("failover_sub"), "autoFailover")
-            }
-            Group(tr("group_traffic")) {
-                NavRow(R.drawable.ic_l_route, tr("routing"), tr("routing_sub")) { Nav.open("routing") }
-                Divider()
-                NavRow(R.drawable.ic_l_list_filter, tr("rules"), tr("rules_sub")) { Nav.open("rules") }
+                NavRow(R.drawable.ic_l_list_filter, tr("routing"), tr("routing_sub")) { Nav.open("routing") }
                 Divider()
                 NavRow(R.drawable.ic_l_server, "DNS", tr("dns_sub")) { Nav.open("dns") }
+                Divider()
+                NavRow(R.drawable.ic_l_lock, tr("killswitch"), tr("killswitch_short")) { Nav.open("killswitch") }
                 Divider()
                 NavRow(R.drawable.ic_l_wrench, tr("advanced"), tr("advanced_sub")) { Nav.open("advanced") }
             }
             Group(tr("group_app")) {
-                ChoiceRow(R.drawable.ic_l_languages, tr("language"), "", "language", listOf("fa" to "فارسی", "en" to "English"))
+                NavRow(R.drawable.ic_l_palette, tr("appearance"), tr("appearance_sub")) { Nav.open("appearance") }
                 Divider()
-                ChoiceRow(R.drawable.ic_l_palette, tr("theme"), "", "theme", listOf("dark" to tr("theme_dark"), "light" to tr("theme_light")))
+                NavRow(R.drawable.ic_l_download, tr("backup_title"), tr("backup_title_sub")) { Nav.open("backup") }
                 Divider()
-                SwitchRow(R.drawable.ic_l_gauge, tr("reduce_motion"), tr("reduce_motion_sub"), "reduceMotion")
-                Divider()
-                ChoiceRow(R.drawable.ic_l_refresh_cw, tr("sub_auto_update"), tr("sub_auto_update_sub"), "subAutoUpdateHours",
+                ChoiceRow(R.drawable.ic_l_refresh_cw, tr("sub_auto_update"), "", "subAutoUpdateHours",
                     listOf("0" to tr("off"), "6" to hours(6, lang), "12" to hours(12, lang), "24" to hours(24, lang), "72" to hours(72, lang)))
-            }
-            Group(tr("group_more")) {
-                NavRow(R.drawable.ic_l_chart_no_axes_column, tr("usage_title"), tr("usage_sub")) { Nav.open("usage") }
                 Divider()
-                NavRow(R.drawable.ic_l_gauge, tr("speed_title"), tr("speed_sub")) { Ui.speedSheet = true }
-                Divider()
-                NavRow(R.drawable.ic_l_download, tr("backup_export"), tr("backup_export_sub")) { Ui.saveFile?.invoke("paradis-backup.json", App.backupJson()) }
-                Divider()
-                NavRow(R.drawable.ic_l_upload, tr("backup_import"), tr("backup_import_sub")) { Ui.pickBackup?.invoke() }
-                Divider()
-                NavRow(R.drawable.ic_l_smartphone, tr("shortcuts"), tr("shortcuts_sub")) { Ui.addWidget?.invoke() }
-                Divider()
-                NavRow(R.drawable.ic_l_activity, tr("conns"), tr("conns_sub")) { Nav.open("conns") }
+                NavRow(R.drawable.ic_l_smartphone, tr("shortcuts"), tr("shortcuts_short")) { Nav.open("shortcuts") }
                 Divider()
                 NavRow(R.drawable.ic_l_scroll_text, tr("logs"), tr("logs_sub")) { Nav.open("logs") }
                 Divider()
@@ -259,6 +279,36 @@ fun SettingsPage(key: String) {
                 Divider()
                 SwitchRow(R.drawable.ic_l_shield, tr("block_quic"), tr("block_quic_sub"), "blockQuic")
             }
+            Spacer(Modifier.height(14.dp))
+            Group { NavRow(R.drawable.ic_l_list_filter, tr("rules"), tr("rules_sub")) { Nav.open("rules") } }
+        }
+        "appearance" -> Page(tr("appearance")) {
+            Group {
+                SegmentRow(R.drawable.ic_l_languages, tr("language"), "", "language", listOf("fa" to "فارسی", "en" to "English"))
+                Divider()
+                SegmentRow(R.drawable.ic_l_palette, tr("theme"), "", "theme", listOf("dark" to tr("theme_dark"), "light" to tr("theme_light")))
+                Divider()
+                SwitchRow(R.drawable.ic_l_gauge, tr("reduce_motion"), tr("reduce_motion_sub"), "reduceMotion")
+            }
+        }
+        "backup" -> Page(tr("backup_title")) {
+            Note(tr("backup_note"))
+            Spacer(Modifier.height(12.dp))
+            Group {
+                NavRow(R.drawable.ic_l_download, tr("backup_export"), tr("backup_export_sub")) { Ui.saveFile?.invoke("paradis-backup.json", App.backupJson()) }
+                Divider()
+                NavRow(R.drawable.ic_l_upload, tr("backup_import"), tr("backup_import_sub")) { Ui.pickBackup?.invoke() }
+            }
+        }
+        "killswitch" -> Page(tr("killswitch")) {
+            Note(tr("killswitch_sub"))
+            Spacer(Modifier.height(16.dp))
+            Btn(tr("open_vpn_settings"), { Ui.openVpnSettings?.invoke() }, Modifier.fillMaxWidth(), icon = R.drawable.ic_l_external_link)
+        }
+        "shortcuts" -> Page(tr("shortcuts")) {
+            Note(tr("shortcuts_sub"))
+            Spacer(Modifier.height(16.dp))
+            Btn(tr("add_widget"), { Ui.addWidget?.invoke() }, Modifier.fillMaxWidth(), icon = R.drawable.ic_l_smartphone)
         }
         "rules" -> RulesPage()
         "dns" -> Page("DNS") {
@@ -297,8 +347,7 @@ fun SettingsPage(key: String) {
                 SwitchRow(R.drawable.ic_l_globe, "IPv6", tr("ipv6_sub"), "ipv6")
             }
             Group(tr("group_test")) {
-                ChoiceRow(R.drawable.ic_l_activity, tr("ping_mode"), "", "pingMode", listOf("real" to tr("ping_real"), "tcp" to tr("ping_tcp")),
-                    mapOf("real" to tr("ping_real_desc"), "tcp" to tr("ping_tcp_desc")))
+                SegmentRow(R.drawable.ic_l_activity, tr("ping_mode"), tr(if (App.settings.s("pingMode") == "tcp") "ping_tcp_desc" else "ping_real_desc"), "pingMode", listOf("real" to tr("ping_real"), "tcp" to tr("ping_tcp")))
                 Divider()
                 TextRow(R.drawable.ic_l_link, tr("test_url"), "", "testUrl", validate = { it.startsWith("http://") || it.startsWith("https://") }, presets = listOf(
                     "http://www.gstatic.com/generate_204" to "Google", "http://cp.cloudflare.com/generate_204" to "Cloudflare", "http://connectivitycheck.platform.hicloud.com/generate_204" to "Huawei"
@@ -460,7 +509,7 @@ fun LogsScreen() {
         }
         Column(Modifier.padding(horizontal = 16.dp)) {
             Group {
-                ChoiceRow(R.drawable.ic_l_list_filter, tr("log_level"), "", "logLevel", listOf("warning" to tr("log_warning"), "info" to tr("log_info"), "debug" to tr("log_debug")))
+                SegmentRow(R.drawable.ic_l_list_filter, tr("log_level"), "", "logLevel", listOf("warning" to tr("log_warning"), "info" to tr("log_info"), "debug" to tr("log_debug")))
             }
         }
         Spacer(Modifier.height(10.dp))

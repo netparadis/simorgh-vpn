@@ -78,7 +78,7 @@ class Engine extends EventEmitter {
     const onData = (buf) => {
       for (const line of String(buf).split(/\r?\n/)) {
         if (!line.trim()) continue;
-        if (kind === 'xray') this.conns.access(line, joined);
+        if (kind === 'xray' && this.getSettings().connLog !== false) this.conns.access(line, joined);
         if (/sing-box started|Xray .* started/.test(line)) rec.started = true;
         let rank = 3;
         if (kind !== 'xray') { const m = /\b(TRACE|DEBUG|INFO|WARN|ERROR|FATAL|PANIC)\b/.exec(line.replace(/\x1b\[[0-9;]*m/g, '').slice(0, 60)); if (m) rank = RANK[m[1]]; }
@@ -316,6 +316,7 @@ class Engine extends EventEmitter {
 
   /** Recent and open connections (asks the core only when called, so nothing runs while the page is closed). */
   async connections() {
+    if (this.getSettings().connLog === false) { this.conns.reset(); return { connected: this.status.state === 'connected', live: false, off: true, rows: [] }; }
     if (this.status.state === 'connected' && this.connSrc) {
       try { this.conns.live(JSON.parse((await nu.request(`http://127.0.0.1:${this.connSrc}/connections`, { timeout: 1500 })).body.toString('utf8'))); } catch { /* core busy */ }
     }

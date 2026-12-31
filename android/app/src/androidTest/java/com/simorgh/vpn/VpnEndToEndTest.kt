@@ -299,6 +299,22 @@ class VpnEndToEndTest {
             main { Ui.addSheet = false }; Thread.sleep(600); main { Ui.showAdd("sub") }; screenshot("05c-add-subscription")
             main { Ui.addSheet = false; Nav.go("subs") }; screenshot("06-subscriptions")
             main { Nav.go("settings") }; screenshot("07-settings")
+            // coming back from a page must land on the same place in the list
+            val w = ctx.resources.displayMetrics
+            shell("input swipe ${w.widthPixels / 2} ${w.heightPixels * 7 / 10} ${w.widthPixels / 2} ${w.heightPixels * 2 / 10} 500"); Thread.sleep(1200)
+            shell("input swipe ${w.widthPixels / 2} ${w.heightPixels * 7 / 10} ${w.widthPixels / 2} ${w.heightPixels * 2 / 10} 500"); Thread.sleep(1500)
+            val at = Ui.settingsScroll
+            assertTrue("settings scrolled: $at", at > 300)
+            screenshot("07b-settings-scrolled")
+            for (pg in listOf("dns", "appearance", "backup", "killswitch", "shortcuts", "conns", "routing")) {
+                main { Nav.open(pg) }; Thread.sleep(500)
+                if (pg in listOf("appearance", "backup", "conns", "killswitch")) screenshot("07c-$pg")
+                Ui.settingsScroll = -1
+                main { Nav.back() }; Thread.sleep(700)
+                assertEquals("settings position after $pg", at, Ui.settingsScroll)
+            }
+            main { Nav.open("routing"); Nav.open("rules") }; Thread.sleep(500); main { Nav.back(); Nav.back() }; Thread.sleep(700)
+            assertEquals("settings position after two pages", at, Ui.settingsScroll)
             main { Nav.open("split"); App.setSetting("splitMode", "exclude") }; Thread.sleep(2500); screenshot("08-split-apps")
             main { App.setSetting("splitMode", "off"); Nav.back(); Nav.open("routing") }; screenshot("09-routing")
             main { Nav.back(); Nav.open("advanced") }; screenshot("10-advanced")
@@ -417,6 +433,13 @@ class VpnEndToEndTest {
                 assertTrue("[$core] connection list has entries through the VPN: ${rows.size}", rows.any { it.route == "proxy" })
                 if (core == "xray") assertTrue("[$core] sites are shown by name", rows.any { it.host.any { c -> c in 'a'..'z' } })
                 screenshot("28-connections-$core")
+                if (core == "singbox") {
+                    main { App.setConnLog(false) }
+                    shell("sh /data/local/tmp/simorgh-fetch.sh")
+                    assertEquals("recording off", 0, runBlocking(kotlinx.coroutines.Dispatchers.Main) { App.connections() }.size)
+                    screenshot("28c-connections-off")
+                    main { App.setConnLog(true) }
+                }
                 main { Nav.go("home") }
             }
             waitFor("[chain] latency measured", 30000) { App.status.delay > 0 }

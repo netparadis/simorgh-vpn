@@ -512,12 +512,13 @@ object App {
 
     /** Reads Xray's log lines for the connection list. The extra detail that naming sites needs is not kept in the log. */
     fun xrayLine(names: Boolean, quiet: Boolean): (String) -> Boolean = { line ->
-        connLog.xray(line, names)
+        if (store.settings.b("connLog")) connLog.xray(line, names)
         !(names && quiet && line.contains("[Info]"))
     }
 
     /** Recent and open connections, newest first. The core is asked only when this is called. */
     suspend fun connections(): List<ConnLog.Row> = withContext(Dispatchers.IO) {
+        if (!store.settings.b("connLog")) return@withContext emptyList()
         if (status.connected && status.core == "singbox" && apiPort != 0) try {
             connLog.live(Json.parseObj(Net.http("http://127.0.0.1:$apiPort/connections", 0, 1500, mapOf("Authorization" to "Bearer $apiSecret")).body))
         } catch (_: Throwable) {
@@ -525,6 +526,12 @@ object App {
         connLog.list()
     }
     fun clearConnections() = connLog.reset()
+
+    /** Turns the connection list on or off. Off also forgets what was recorded and returns Xray to its short log. */
+    fun setConnLog(on: Boolean) {
+        setSettings(if (on) mapOf("connLog" to true) else mapOf("connLog" to false, "connNames" to false))
+        if (!on) connLog.reset()
+    }
 
     fun links(ids: Collection<String>): String {
         val set = ids.toHashSet()

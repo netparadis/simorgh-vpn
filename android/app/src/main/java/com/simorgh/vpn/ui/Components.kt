@@ -98,7 +98,7 @@ fun Txt(
         style = TextStyle(
             fontSize = size, fontWeight = weight, fontFamily = if (mono) FontFamily.Monospace else Vazir,
             lineHeight = if (lineHeight != TextUnit.Unspecified) lineHeight else size * 1.55f,
-            textDirection = if (ltr) TextDirection.Ltr else TextDirection.Content,
+            textDirection = if (ltr) TextDirection.Ltr else if (rtl && text.any { it in '\u0621'..'\u06D3' && it !in '\u0660'..'\u066D' }) TextDirection.Rtl else TextDirection.Content,
             // physical alignment: a Latin-only string in a Persian screen still starts at the right edge
             textAlign = align ?: if (rtl) TextAlign.Right else TextAlign.Left
         )
@@ -161,6 +161,19 @@ fun Card(modifier: Modifier = Modifier, color: Color = pal.surface, radius: Dp =
     var m = modifier.clip(shape).background(color).border(1.dp, pal.line, shape)
     if (onClick != null) m = m.clickable(onClick = onClick)
     Column(m, content = content)
+}
+
+/** A choice between a few short options, all visible at once. */
+@Composable
+fun Segmented(options: List<Pair<String, String>>, current: String, modifier: Modifier = Modifier, onPick: (String) -> Unit) {
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(pal.surface2).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for ((id, label) in options) {
+            val on = id == current
+            Box(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(10.dp)).background(if (on) pal.primary else Color.Transparent).clickable { onPick(id) }, contentAlignment = Alignment.Center) {
+                Txt(label, size = 13.sp, weight = if (on) FontWeight.SemiBold else FontWeight.Medium, color = if (on) Color.White else pal.text2, maxLines = 1, align = TextAlign.Center)
+            }
+        }
+    }
 }
 
 @Composable

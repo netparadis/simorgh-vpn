@@ -125,6 +125,7 @@ fun ConnectionsScreen() {
     var rows by remember { mutableStateOf<List<ConnLog.Row>>(emptyList()) }
     var filter by rememberSaveable { mutableStateOf("all") }
     LaunchedEffect(Unit) { while (true) { rows = App.connections(); delay(1500) } }
+    val logging = App.settings.b("connLog")
     val shown = rows.filter { filter == "all" || it.route == filter }
     val now = System.currentTimeMillis()
     Column(Modifier.fillMaxSize()) {
@@ -133,18 +134,9 @@ fun ConnectionsScreen() {
             for (k in listOf("all", "proxy", "direct", "block")) FilterChip(tr(if (k == "all") "filter_all" else "route_$k"), filter == k) { filter = k }
         }
         LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (App.status.core == "xray" || App.settings.b("connNames")) item(key = "names") {
-                val on = App.settings.b("connNames")
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(pal.surface2).clickable { App.setSetting("connNames", !on) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Txt(tr("conns_names"), size = 13.5.sp, weight = FontWeight.Medium, maxLines = 1)
-                        Txt(tr("conns_names_sub"), size = 11.5.sp, color = pal.muted)
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Toggle(on, { App.setSetting("connNames", it) })
-                }
-            }
-            if (shown.isEmpty()) item { Empty(R.drawable.ic_l_activity, tr(if (App.status.connected) "conns_empty" else "conns_off"), "") }
+            item(key = "log") { ConnSwitch(tr("conns_log"), tr("conns_log_sub"), logging) { App.setConnLog(it); if (!it) rows = emptyList() } }
+            if (logging && (App.status.core == "xray" || App.settings.b("connNames"))) item(key = "names") { ConnSwitch(tr("conns_names"), tr("conns_names_sub"), App.settings.b("connNames")) { App.setSetting("connNames", it) } }
+            if (shown.isEmpty()) item { Empty(R.drawable.ic_l_activity, tr(if (!logging) "conns_log_off" else if (App.status.connected) "conns_empty" else "conns_off"), "") }
             items(shown, key = { "${it.host}:${it.port}|${it.route}" }) { r ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(pal.surface).border(1.dp, pal.line, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(if (r.live > 0 || now - r.last < 5000) pal.green else pal.surface3))
@@ -161,5 +153,17 @@ fun ConnectionsScreen() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ConnSwitch(title: String, sub: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(pal.surface2).clickable { onChange(!on) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Txt(title, size = 13.5.sp, weight = FontWeight.Medium, maxLines = 1)
+            Txt(sub, size = 11.5.sp, color = pal.muted)
+        }
+        Spacer(Modifier.width(12.dp))
+        Toggle(on, onChange)
     }
 }

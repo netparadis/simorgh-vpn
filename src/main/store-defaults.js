@@ -12,7 +12,7 @@ const DEFAULT_SETTINGS = {
   tunStack: 'mixed', tunMtu: 9000, strictRoute: true,
   logLevel: 'warning',
   autoConnect: false, autoStart: false, minimizeToTray: true, autoReconnect: true, autoFailover: true,
-  pingMode: 'real', testUrl: 'http://www.gstatic.com/generate_204', subAutoUpdateHours: 12, autoPingOnOpen: false, connNames: false,
+  pingMode: 'real', testUrl: 'http://www.gstatic.com/generate_204', subAutoUpdateHours: 12, autoPingOnOpen: false, connLog: true, connNames: false,
 };
 
 module.exports = { DEFAULT_SETTINGS };

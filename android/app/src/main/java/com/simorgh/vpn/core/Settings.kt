@@ -15,7 +15,7 @@ object Settings {
         "tunStack" to "mixed", "tunMtu" to 9000, "strictRoute" to true,
         "logLevel" to "warning",
         "autoConnect" to false, "autoStart" to false, "minimizeToTray" to true, "autoReconnect" to true, "autoFailover" to true,
-        "pingMode" to "real", "testUrl" to "http://www.gstatic.com/generate_204", "subAutoUpdateHours" to 12, "autoPingOnOpen" to false, "connNames" to false
+        "pingMode" to "real", "testUrl" to "http://www.gstatic.com/generate_204", "subAutoUpdateHours" to 12, "autoPingOnOpen" to false, "connLog" to true, "connNames" to false
     )
 
     /** Settings whose change needs a reconnect to take effect. */

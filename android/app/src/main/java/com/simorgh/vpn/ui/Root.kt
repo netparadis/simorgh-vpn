@@ -5,6 +5,13 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.AnimatedContentTransitionScope.SlideDirection
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +30,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
@@ -64,6 +73,9 @@ object Nav {
     }
 }
 
+/** One screen on the way from a tab into its pages; [depth] 0 is the tab itself. */
+private data class Dest(val key: String, val depth: Int)
+
 /** UI-wide transient state and the hooks the activity provides. */
 object Ui {
     var addSheet by mutableStateOf(false)
@@ -88,6 +100,8 @@ object Ui {
     @Volatile var powerBounds: Rect = Rect.Zero
     /** Window bounds of the whole connect slider. */
     @Volatile var sliderBounds: Rect = Rect.Zero
+    /** How far the settings list is scrolled; read by the end-to-end test. */
+    @Volatile var settingsScroll = 0
     /** Id of the config open in the field-by-field editor. */
     var editId by mutableStateOf<String?>(null)
 
@@ -104,29 +118,54 @@ fun Root() {
     val lang = settings.s("language", "fa")
     SimorghTheme(dark = settings.s("theme") != "light", lang = lang) {
         val page = Nav.pages.lastOrNull()
-        val key = page ?: ("tab:" + Nav.tab)
+        val dest = Dest(page ?: ("tab:" + Nav.tab), Nav.pages.size)
+        val still = settings.b("reduceMotion")
+        // Every screen keeps its scroll position and inputs while it is on the way back; a closed page starts fresh next time.
+        val saved = rememberSaveableStateHolder()
+        val open = Nav.pages.toList()
+        val before = remember { arrayOf(open) }
+        LaunchedEffect(open) { for (p in before[0]) if (p !in open) saved.removeState(p); before[0] = open }
         Box(Modifier.fillMaxSize().background(pal.bg)) {
-            Column(Modifier.fillMaxSize()) {
-                AnimatedContent(
-                    targetState = key, modifier = Modifier.weight(1f).fillMaxWidth(), label = "page",
-                    transitionSpec = { fadeIn(tween(if (settings.b("reduceMotion")) 0 else 200)) togetherWith fadeOut(tween(if (settings.b("reduceMotion")) 0 else 120)) }
-                ) { k ->
-                    when (k) {
-                        "tab:home" -> HomeScreen()
-                        "tab:locations" -> LocationsScreen()
-                        "tab:subs" -> SubsScreen()
-                        "tab:settings" -> SettingsScreen()
-                        "usage" -> UsageScreen()
-                        "logs" -> LogsScreen()
-                        "conns" -> ConnectionsScreen()
-                        "about" -> AboutScreen()
-                        "split" -> SplitScreen()
-                        "edit" -> EditConfigScreen()
-                        else -> SettingsPage(k)
+            AnimatedContent(
+                targetState = dest, modifier = Modifier.fillMaxSize(), label = "page", contentKey = { it.key },
+                transitionSpec = {
+                    val t = if (still) 0 else 300
+                    val move = tween<androidx.compose.ui.unit.IntOffset>(t, easing = FastOutSlowInEasing)
+                    val forward = targetState.depth > initialState.depth
+                    val change = when {
+                        still || targetState.depth == initialState.depth -> fadeIn(tween(if (still) 0 else 200)) togetherWith fadeOut(tween(if (still) 0 else 120))
+                        // a page slides in over the list it was opened from, and back out the same way
+                        forward -> slideIntoContainer(SlideDirection.Start, move) togetherWith (slideOutOfContainer(SlideDirection.Start, move) { it / 4 } + fadeOut(tween(t)))
+                        else -> (slideIntoContainer(SlideDirection.End, move) { it / 4 } + fadeIn(tween(t))) togetherWith slideOutOfContainer(SlideDirection.End, move)
+                    }
+                    change.targetContentZIndex = targetState.depth.toFloat()
+                    change using SizeTransform(clip = false) { _, _ -> snap() }
+                }
+            ) { d ->
+                val k = d.key
+                saved.SaveableStateProvider(k) {
+                    // tabs leave room for the bar below, so their height (and scroll range) never changes
+                    Box(Modifier.fillMaxSize().background(pal.bg).then(if (k.startsWith("tab:")) Modifier.navigationBarsPadding().padding(bottom = 64.dp) else Modifier)) {
+                        when (k) {
+                            "tab:home" -> HomeScreen()
+                            "tab:locations" -> LocationsScreen()
+                            "tab:subs" -> SubsScreen()
+                            "tab:settings" -> SettingsScreen()
+                            "usage" -> UsageScreen()
+                            "logs" -> LogsScreen()
+                            "conns" -> ConnectionsScreen()
+                            "about" -> AboutScreen()
+                            "split" -> SplitScreen()
+                            "edit" -> EditConfigScreen()
+                            else -> SettingsPage(k)
+                        }
                     }
                 }
-                if (page == null) BottomNav()
             }
+            AnimatedVisibility(
+                visible = page == null, modifier = Modifier.align(Alignment.BottomCenter),
+                enter = slideInVertically(tween(if (still) 0 else 260)) { it }, exit = slideOutVertically(tween(if (still) 0 else 200)) { it }
+            ) { BottomNav() }
             ToastHost(bottomOffset = if (page == null) 84.dp else 20.dp)
         }
         if (Ui.warpSheet) WarpSheet { Ui.warpSheet = false }
