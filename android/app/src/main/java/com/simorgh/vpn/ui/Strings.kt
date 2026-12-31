@@ -308,7 +308,7 @@ object Strings {
         "via_gone" to ("سرور اول زنجیره حذف شده" to "first server of the chain was deleted"),
         "err_chain_unsupported" to ("این دو کانفیگ را نمی‌شود با هم زنجیر کرد؛ هیچ هسته‌ای هر دو را پشتیبانی نمی‌کند" to "These two configs cannot be chained: no core supports both"),
         "err_chain_missing" to ("سرور اول این زنجیره حذف شده؛ از منوی کانفیگ «تغییر زنجیره» را بزنید" to "The first server of this chain was deleted; use \"Change chain\" in the config menu"),
-        "warp_title" to ("WARP رایگان کلودفلر" to "Free Cloudflare WARP"),
+        "warp_title" to ("کانفیگ رایگان WARP" to "Free Cloudflare WARP"),
         "warp_sub" to ("ساخت کانفیگ رایگان، بدون سرور" to "Create a free config, no server needed"),
         "warp_help" to ("یک کانفیگ WARP ساخته می‌شود و چند آدرس کلودفلر روی اینترنت شما امتحان می‌شود تا آدرسی که جواب می‌دهد پیدا شود. حدود نیم دقیقه طول می‌کشد." to "A WARP config is created, then several Cloudflare addresses are tried on your network to find one that answers. This takes about half a minute."),
         "warp_tos" to ("با ساخت کانفیگ، شرایط استفادهٔ کلودفلر را می‌پذیرید." to "By creating it you accept Cloudflare's terms of use."),

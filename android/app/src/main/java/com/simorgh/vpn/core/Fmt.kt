@@ -61,6 +61,7 @@ object Fmt {
         }
     }
 
-    /** Keeps a date or other left-to-right token in its own order inside right-to-left text. */
-    fun isolate(s: String): String = "\u2066" + s + "\u2069"
+    /** Keeps a date or other left-to-right token in its own order inside right-to-left text.
+     *  (The Persian decimal sign would make the digits around it swap places, so a point is used here.) */
+    fun isolate(s: String): String = "\u2066" + s.replace('\u066B', '.') + "\u2069"
 }
