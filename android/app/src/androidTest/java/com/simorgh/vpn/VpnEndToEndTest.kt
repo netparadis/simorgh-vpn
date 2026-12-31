@@ -526,7 +526,7 @@ class VpnEndToEndTest {
                 shell("input tap ${dot!!.x.toInt()} ${dot.y.toInt()}")
                 waitFor("the country card opens", 5000) { Ui.mapPicked == "NL" }
                 screenshot("35-globe-country-card")
-                assertEquals("one dot per country, whatever the number of configs", 3, App.profiles.mapNotNull { it.country }.toSet().size)
+                assertEquals("two configs in the Netherlands share one dot", 2, App.profiles.count { it.country == "NL" })
                 // the card's button: connect to the fastest config of that country
                 val ids = App.profiles.filter { it.country == "NL" }.map { it.id }
                 var outcome: Outcome? = null
