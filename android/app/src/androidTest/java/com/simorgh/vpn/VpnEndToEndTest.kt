@@ -333,7 +333,10 @@ class VpnEndToEndTest {
                 main { Nav.open(pg) }; Thread.sleep(500)
                 if (pg in listOf("appearance", "backup", "conns", "killswitch")) screenshot("07c-$pg")
                 Ui.settingsScroll = -1
-                main { Nav.back() }; Thread.sleep(700)
+                main { Nav.back() }
+                // the list reports its position once it is drawn again; a slow emulator needs a moment
+                run { val end = System.currentTimeMillis() + 8000; while (Ui.settingsScroll == -1 && System.currentTimeMillis() < end) Thread.sleep(100) }
+                Thread.sleep(300)
                 assertEquals("settings position after $pg", at, Ui.settingsScroll)
             }
             main { Nav.open("routing"); Nav.open("rules") }; Thread.sleep(500); main { Nav.back(); Nav.back() }; Thread.sleep(700)
