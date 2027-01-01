@@ -233,12 +233,17 @@ function buildSingbox(profile, s, o) {
     if (proxyM) rules.push(Object.assign({}, proxyM, { outbound: 'proxy' }));
     if (directM) rules.push(Object.assign({}, directM, { outbound: 'direct' }));
   }
-  if (s.bypassLan || chain) rules.push({ ip_is_private: true, outbound: 'direct' });
+  // name rules first
   if (!chain && s.bypassIran) {
     rules.push({ domain_suffix: ['.ir'], outbound: 'direct' });
-    const sets = ['geosite-category-ir', 'geoip-ir'].filter(useSet);
-    if (sets.length) rules.push({ rule_set: sets, outbound: 'direct' });
+    if (useSet('geosite-category-ir')) rules.push({ rule_set: ['geosite-category-ir'], outbound: 'direct' });
   }
+  // Programs hand the proxy names, not addresses: look the name up (through the tunnel, by the DNS rules above)
+  // so the address rules below apply to it as well. Connections that already carry an address are untouched.
+  const ipRules = s.bypassLan || (s.bypassIran && useSet('geoip-ir'));
+  if (!chain && ipRules && remote.type !== 'local') rules.push({ action: 'resolve' });
+  if (s.bypassLan || chain) rules.push({ ip_is_private: true, outbound: 'direct' });
+  if (!chain && s.bypassIran && useSet('geoip-ir')) rules.push({ rule_set: ['geoip-ir'], outbound: 'direct' });
   cfg.route = {
     rules,
     rule_set: [...used].map((n) => ({ type: 'local', tag: n, format: 'binary', path: path.join(o.ruleSetDir, n + '.srs') })),

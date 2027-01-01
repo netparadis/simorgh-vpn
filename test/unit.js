@@ -263,4 +263,34 @@ test('start with the computer: task, command and agent texts', () => {
   assert.deepStrictEqual(a.splitCommand('C:\\x.exe --hidden'), { exe: 'C:\\x.exe', args: '--hidden' });
   assert.ok(a.agentPlist('/Applications/Paradis.app/Contents/MacOS/Paradis', '--autostart').includes('<string>/Applications/Paradis.app/Contents/MacOS/Paradis</string><string>--autostart</string>'));
 });
+test('routing: address rules reach connections made by name', () => {
+  const { DEFAULT_SETTINGS } = require('../src/main/store-defaults');
+  const gx = require('../src/main/gen-xray'); const gs = require('../src/main/gen-singbox');
+  const prof = parser.parseLink('vless://8f3a1b2c-1111-4222-8333-444455556666@de.example.com:443?type=ws&security=tls#x');
+  const S = (o) => Object.assign({}, DEFAULT_SETTINGS, { bypassIran: true, bypassLan: true, directDomains: ['domain:my-bank.com'] }, o);
+  const x = gx.buildXray(prof, S(), { mixedPort: 1000 });
+  assert.strictEqual(x.routing.domainStrategy, 'IPIfNonMatch');
+  // names are looked up through the tunnel; names that go direct are asked from the system
+  assert.strictEqual(x.dns.servers[0], 'https://1.1.1.1/dns-query');
+  const local = x.dns.servers[1];
+  assert.ok(local.address === 'localhost' && local.skipFallback === true);
+  for (const d of ['geosite:category-ir', 'regexp:.+\\.ir$', 'geosite:private']) assert.ok(local.domains.includes(d), d);
+  assert.ok(local.domains.some((d) => d.includes('my-bank.com')));
+  // the system's DNS as "remote": no lookups for routing (its answers may be forged)
+  const xl = gx.buildXray(prof, S({ remoteDns: 'local' }), { mixedPort: 1000 });
+  assert.strictEqual(xl.routing.domainStrategy, 'AsIs'); assert.ok(!xl.dns);
+  // a DNS server given by name is settled by a name rule at the very end
+  const xd = gx.buildXray(prof, S({ remoteDns: 'https://dns.google/dns-query' }), { mixedPort: 1000 });
+  assert.deepStrictEqual(xd.routing.rules[xd.routing.rules.length - 1], { type: 'field', domain: ['full:dns.google'], outboundTag: 'proxy' });
+  assert.ok(!x.routing.rules.some((r) => (r.domain || []).some((d) => d.startsWith('full:1.1.1.1'))));
+  // sing-box: name rules, then the lookup, then the address rules
+  const have = { ruleSetDir: path.join(__dirname, '..', 'cores', 'rule-sets') };
+  const r = gs.buildSingbox(prof, S(), Object.assign({ mixedPort: 1000 }, have)).route.rules;
+  const at = (f) => r.findIndex(f);
+  const iName = at((q) => (q.rule_set || []).includes('geosite-category-ir')); const iRes = at((q) => q.action === 'resolve'); const iPriv = at((q) => q.ip_is_private); const iIp = at((q) => (q.rule_set || []).includes('geoip-ir'));
+  if (require('fs').existsSync(path.join(have.ruleSetDir, 'geoip-ir.srs'))) assert.ok(iName >= 0 && iName < iRes && iRes < iPriv && iPriv < iIp, JSON.stringify([iName, iRes, iPriv, iIp]));
+  assert.ok(!gs.buildSingbox(prof, S({ remoteDns: 'local' }), Object.assign({ mixedPort: 1000 }, have)).route.rules.some((q) => q.action === 'resolve'));
+  assert.ok(!gs.buildSingbox(prof, S({ bypassIran: false, bypassLan: false }), Object.assign({ mixedPort: 1000 }, have)).route.rules.some((q) => q.action === 'resolve'));
+  assert.ok(!gs.buildSingbox(null, S(), Object.assign({ tun: true, chainSocksPort: 1000 }, have)).route.rules.some((q) => q.action === 'resolve'));
+});
 console.log(`unit: ${n} tests passed`);

@@ -252,7 +252,9 @@ function buildXray(profile, s, o) {
       sniffing: { enabled: s.sniffing !== false, destOverride: ['http', 'tls', 'quic'], routeOnly: true },
     }],
     outbounds: [],
-    routing: { domainStrategy: 'AsIs', rules: routingRules(s) },
+    // programs hand the proxy names, not addresses; "IPIfNonMatch" looks a name up when no name rule fits,
+    // so the address rules (Iranian and local addresses) apply to it as well. The name itself is still what travels.
+    routing: { domainStrategy: 'IPIfNonMatch', rules: routingRules(s) },
   };
   if (profile.protocol === 'custom') cfg.outbounds = customOutbounds(profile);
   else {
@@ -270,14 +272,26 @@ function buildXray(profile, s, o) {
     cfg.dns = { servers: [/^(local|localhost|system)$/i.test(remote) ? 'localhost' : remote.replace(/^tls:\/\//, 'tcp://').replace(/^udp:\/\//, '')], queryStrategy: s.ipv6 ? 'UseIP' : 'UseIPv4' };
     cfg.outbounds.push({ tag: 'dns-out', protocol: 'dns' });
     cfg.routing.rules.unshift({ type: 'field', inboundTag: ['mixed-in'], port: '53', outboundTag: 'dns-out' });
-  } else if (profile.protocol === 'wireguard') {
-    // WireGuard needs addresses, not names: resolve through the tunnel, or the local network's (often forged) answers would be used
+  } else {
+    // Names are looked up through the tunnel (the local network's answers are often forged, and a forged
+    // private address would send a blocked site "direct"); Iranian names are asked locally so they get
+    // their nearest, domestic address. WireGuard needs this in any case: it takes addresses, not names.
     const remote = String(s.remoteDns || 'https://1.1.1.1/dns-query');
     if (!/^(local|localhost|system)$/i.test(remote)) {
       const servers = [remote.replace(/^tls:\/\//, 'tcp://').replace(/^udp:\/\//, '')];
-      if (s.bypassIran) servers.push({ address: 'localhost', domains: ['geosite:category-ir', 'regexp:.+\\.ir$'], skipFallback: true });
+      // every name that a rule sends direct (Iranian sites, names of the local network, the user's own list)
+      // is asked from the system's DNS, exactly as before
+      const directNames = [...new Set(cfg.routing.rules.filter((r) => r.outboundTag === 'direct' && Array.isArray(r.domain)).flatMap((r) => r.domain))];
+      if (directNames.length) servers.push({ address: 'localhost', domains: directNames, skipFallback: true });
       cfg.dns = { servers, queryStrategy: s.ipv6 ? 'UseIP' : 'UseIPv4' };
-    }
+    } else if (profile.protocol !== 'wireguard') cfg.routing.domainStrategy = 'AsIs';
+  }
+  {
+    // a DNS server given by name must never need a lookup of its own name to be routed: a name rule at the
+    // end of the list settles it before any lookup (rules above it keep their say)
+    const m = /^(?:[a-z0-9+]+:\/\/)?([^/:\s]+)/i.exec(String(s.remoteDns || ''));
+    const host = m ? m[1] : '';
+    if (cfg.dns && host && !/^[\d.]+$/.test(host) && !/^(local|localhost|system)$/i.test(host)) cfg.routing.rules.push({ type: 'field', domain: ['full:' + host], outboundTag: 'proxy' });
   }
   if (o.share && o.share.port) {
     // a second door for other devices on the network; same rules as the local one

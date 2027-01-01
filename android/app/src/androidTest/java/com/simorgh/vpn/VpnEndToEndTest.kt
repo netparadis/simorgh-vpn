@@ -173,6 +173,20 @@ class VpnEndToEndTest {
                 Thread.sleep(800)
                 val accepted1 = Regex(" accepted ").findAll(Logs.tail("server", 800)).count()
                 assertTrue("[$core] traffic passed through the proxy server ($accepted0 -> $accepted1)", accepted1 > accepted0)
+                // Iranian destinations stay out of the tunnel, asked by address or by a name that is hosted there
+                run {
+                    val ir = "79.175.185.115"; val irName = "$ir.sslip.io"
+                    val resolvable = try { java.net.InetAddress.getByName(irName).hostAddress == ir } catch (_: Throwable) { false }
+                    fun seen() = Logs.tail("server", 1500).lines().count { it.contains(" accepted ") && it.contains(ir) }
+                    val before = seen()
+                    fun ask(host: String) { try {
+                        val c = java.net.URL("http://$host/").openConnection(java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", App.status.port))) as java.net.HttpURLConnection
+                        c.connectTimeout = 4000; c.readTimeout = 4000; c.responseCode; c.disconnect() } catch (_: Throwable) { } }
+                    ask(ir); if (resolvable) ask(irName)
+                    Thread.sleep(600)
+                    Logs.add("app", "[$core] Iranian destination check: by address" + (if (resolvable) " and by name" else " (name not resolvable here)") + ", seen by the server: ${seen() - before}")
+                    assertEquals("[$core] an Iranian destination must not go through the tunnel", before, seen())
+                }
                 val t = SimorghVpnService.traffic()
                 assertTrue("[$core] tunnel counters move: ${t.toList()}", t[0] > 0 && t[1] > 0)
                 waitFor("[$core] latency measured through the tunnel", 25000) { App.status.delay > 0 }

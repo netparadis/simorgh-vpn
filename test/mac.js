@@ -39,6 +39,10 @@ async function main() {
   const settings = { mode: 'proxy', core: 'xray', mixedPort: 0, bypassLan: true, bypassIran: true, blockAds: false, sniffing: true, logLevel: 'warning', autoReconnect: false, remoteDns: 'https://1.1.1.1/dns-query', directDns: 'local', pingMode: 'real', testUrl: URL204, share: true, sharePort: 10810, shareAuth: false };
   const state = {};
   const engine = new Engine({ coresDir, runDir: path.join(tmp, 'run'), appExeName: '' }, () => settings, { get: (k) => state[k], set: (k, v) => { state[k] = v; } });
+  // Iranian destinations must stay out of the tunnel, asked by address or by a name that is hosted there
+  const IR = '79.175.185.115'; const IRNAME = IR + '.sslip.io';
+  const irResolvable = await require('dns').promises.resolve4(IRNAME).then((a) => a.includes(IR), () => false);
+  const sawIran = (from) => slog.slice(from).split('\n').filter((l) => / accepted /.test(l) && l.includes(IR)).length;
   const dump = () => console.log(engine.logs.slice(-14).map((l) => '       ' + l.text).join('\n'));
   const lan = (share.lanAddresses()[0] || { address: '127.0.0.1' }).address;
   const viaShare = (port, auth) => new Promise((resolve) => { const rq = http.get({ host: lan, port, path: URL204, agent: false, timeout: 8000, headers: auth ? { 'Proxy-Authorization': 'Basic ' + Buffer.from(auth).toString('base64') } : {} }, (r) => { r.resume(); resolve(r.statusCode); }); rq.on('timeout', () => rq.destroy(new Error('timeout'))); rq.on('error', (e) => resolve(e.message)); });
@@ -79,6 +83,12 @@ async function main() {
         ok(`proxy mode [${core}] traffic follows the system setting`, sys.stdout.trim() === '204' && accepted() > a0, 'curl ' + sys.stdout.trim() + ', accepted +' + (accepted() - a0));
         const sh = await viaShare(st.sharePort);
         ok(`proxy mode [${core}] shared door on ${lan}:${st.sharePort}`, st.sharePort > 0 && sh === 204, 'status ' + sh);
+        {
+          const m = slog.length;
+          await tryReq(`http://${IR}/`, { proxyPort: st.port, timeout: 4000 }); if (irResolvable) await tryReq(`http://${IRNAME}/`, { proxyPort: st.port, timeout: 4000 });
+          const a2 = accepted(); await tryReq(URL204, { proxyPort: st.port }); await nu.sleep(500);
+          ok(`proxy mode [${core}] Iranian destinations go direct (by address${irResolvable ? ' and by name' : ', name not resolvable here'})`, sawIran(m) === 0 && accepted() > a2, `seen by the server: ${sawIran(m)}`);
+        }
         let lk = await leak.run({ connected: true, mode: 'manual', port: st.port, directPort: engine.directPort });
         if (!lk.dns.servers.length) lk = await leak.run({ connected: true, mode: 'manual', port: st.port, directPort: engine.directPort });
         ok(`proxy mode [${core}] leak test`, lk.road === 'port' && !!lk.ip.seen && lk.dns.servers.length > 0, JSON.stringify({ ip: lk.ip, v6: lk.v6, dns: lk.dns }));

@@ -234,12 +234,17 @@ object SingboxConfig {
         if (s.b("blockQuic")) rules.add(jobj("network" to "udp", "port" to 443, "action" to "reject"))
         proxyM?.let { rules.add(with(it, "outbound" to "proxy")) }
         directM?.let { rules.add(with(it, "outbound" to "direct")) }
-        if (s.b("bypassLan")) rules.add(jobj("ip_is_private" to true, "outbound" to "direct"))
+        // name rules first
         if (s.b("bypassIran")) {
             rules.add(jobj("domain_suffix" to jarr(".ir"), "outbound" to "direct"))
-            val sets = listOf("geosite-category-ir", "geoip-ir").filter { useSet(it) }
-            if (sets.isNotEmpty()) rules.add(jobj("rule_set" to JArr(sets), "outbound" to "direct"))
+            if (useSet("geosite-category-ir")) rules.add(jobj("rule_set" to jarr("geosite-category-ir"), "outbound" to "direct"))
         }
+        // Connections made by name (the shared door, apps that use the local port): look the name up through the
+        // tunnel so the address rules below apply to them as well. Connections that carry an address are untouched.
+        val ipRules = s.b("bypassLan") || (s.b("bypassIran") && useSet("geoip-ir"))
+        if (ipRules && remote.type != "local") rules.add(jobj("action" to "resolve"))
+        if (s.b("bypassLan")) rules.add(jobj("ip_is_private" to true, "outbound" to "direct"))
+        if (s.b("bypassIran") && useSet("geoip-ir")) rules.add(jobj("rule_set" to jarr("geoip-ir"), "outbound" to "direct"))
         val route = jobj("rules" to rules)
         if (used.isNotEmpty()) route["rule_set"] = JArr(used.map { jobj("type" to "local", "tag" to it, "format" to "binary", "path" to o.ruleSetDir.trimEnd('/') + "/" + it + ".srs") })
         route["final"] = "proxy"

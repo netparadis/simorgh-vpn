@@ -279,7 +279,9 @@ object XrayConfig {
                 "sniffing" to jobj("enabled" to sniffing, "destOverride" to jarr("http", "tls", "quic"), "routeOnly" to true)
             )),
             "outbounds" to JArr(),
-            "routing" to jobj("domainStrategy" to "AsIs", "rules" to routingRules(s))
+            // "IPIfNonMatch": a name that no name rule fits is looked up, so the address rules (Iranian and local
+            // addresses) apply to connections made by name too. The name itself is still what travels.
+            "routing" to jobj("domainStrategy" to "IPIfNonMatch", "rules" to routingRules(s))
         )
         val custom = profile.s("protocol") == "custom"
         if (custom) cfg["outbounds"] = customOutbounds(profile)
@@ -303,6 +305,12 @@ object XrayConfig {
             cfg["dns"] = jobj("servers" to jarr(server), "queryStrategy" to (if (s.b("ipv6")) "UseIP" else "UseIPv4"))
             cfg.a("outbounds")!!.add(jobj("tag" to "dns-out", "protocol" to "dns"))
             cfg.o("routing")!!.a("rules")!!.add(0, jobj("type" to "field", "inboundTag" to jarr("mixed-in"), "port" to "53", "outboundTag" to "dns-out"))
+        }
+        run {
+            // a DNS server given by name must never need a lookup of its own name to be routed
+            val host = Regex("^(?:[a-z0-9+]+://)?([^/:\\s]+)", RegexOption.IGNORE_CASE).find(s.s("remoteDns"))?.groupValues?.get(1) ?: ""
+            if (cfg.containsKey("dns") && host.isNotEmpty() && !Regex("^[\\d.]+$").matches(host) && !Regex("^(local|localhost|system)$", RegexOption.IGNORE_CASE).matches(host))
+                cfg.o("routing")!!.a("rules")!!.add(jobj("type" to "field", "domain" to jarr("full:$host"), "outboundTag" to "proxy"))
         }
         return cfg
     }

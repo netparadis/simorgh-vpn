@@ -188,6 +188,66 @@ async function main() {
     const cr = {}; await testProfiles(Object.assign({ find: (id) => profiles.find((x) => x.id === id) }, ctx), chained, settings, (id, ms) => { cr[id] = ms; });
     if (cr.c1 > 0 && cr.c2 === -1 && cr.c3 > 0) { pass++; console.log('  ok   delay of chains ' + JSON.stringify(cr)); } else { fail++; console.log('  FAIL delay of chains', cr); }
   }
+  // --- Iranian and local destinations stay out of the tunnel, whether a program asks by name (system proxy,
+  //     local port, shared door) or by address (what TUN and Android connections look like)
+  {
+    const net = require('net');
+    const TABLE = { 'iran-hosted.ptest.org': '79.175.185.115', 'abroad.ptest.org': '93.184.216.34', 'lan.ptest.org': '192.168.77.7' };
+    const asked = [];
+    // a tiny DNS-over-TCP server: the "remote DNS" of this test, reached through the tunnel
+    const dns = net.createServer((sock) => { let buf = Buffer.alloc(0); sock.on('error', () => {}); sock.on('data', (d) => { buf = Buffer.concat([buf, d]); while (buf.length >= 2 && buf.length >= 2 + buf.readUInt16BE(0)) { const q = buf.subarray(2, 2 + buf.readUInt16BE(0)); buf = buf.subarray(2 + q.length);
+      let i = 12; const labels = []; while (q[i]) { labels.push(q.subarray(i + 1, i + 1 + q[i]).toString()); i += q[i] + 1; } const name = labels.join('.').toLowerCase(); const type = q.readUInt16BE(i + 1); const qEnd = i + 5; asked.push(name);
+      const ip = TABLE[name]; const h = Buffer.from(q.subarray(0, 12)); h[2] = 0x81; h[3] = ip ? 0x80 : 0x83; h.writeUInt16BE(1, 4); h.writeUInt16BE(ip && type === 1 ? 1 : 0, 6); h.writeUInt16BE(0, 8); h.writeUInt16BE(0, 10);
+      const parts = [h, q.subarray(12, qEnd)]; if (ip && type === 1) parts.push(Buffer.from([0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, ...ip.split('.').map(Number)]));
+      const r = Buffer.concat(parts); const l = Buffer.alloc(2); l.writeUInt16BE(r.length); sock.write(Buffer.concat([l, r])); } }); });
+    const [RS, RD] = await nu.getFreePorts(2);
+    await new Promise((r) => dns.listen(RD, '127.0.0.1', r));
+    fs.writeFileSync(path.join(tmp, 'server-route.json'), JSON.stringify({ log: { loglevel: 'info' }, inbounds: [{ listen: '127.0.0.1', port: RS, protocol: 'vless', settings: { clients: [{ id: U }], decryption: 'none' }, streamSettings: { network: 'ws', wsSettings: { path: '/ws' } } }], outbounds: [{ protocol: 'freedom', settings: { firewall: [{ action: 'allow' }] } }] }));
+    const rs = spawn(exe('xray'), ['run', '-c', path.join(tmp, 'server-route.json')], { XRAY_LOCATION_ASSET: coresDir });
+    await nu.waitForPort(RS, { timeout: 15000 });
+    const rp = parseLink(`vless://${U}@127.0.0.1:${RS}?type=ws&path=%2Fws#route`);
+    const saved = Object.assign({}, settings);
+    // where did a request for this host go? 'tunnel' = the server saw it
+    const went = async (port, host) => {
+      const mark = rs.buf.length; asked.length = 0;
+      await nu.request(`http://${host}/`, { proxyPort: port, timeout: 2500 }).catch(() => null);
+      await nu.sleep(350);
+      const seen = (rs.buf.slice(mark).match(/accepted \S+/g) || []).filter((x) => !x.endsWith(':' + RD));
+      return { via: seen.length ? 'tunnel' : 'direct', seen: seen.join(' '), asked: asked.slice() };
+    };
+    for (const core of ['xray', 'singbox']) {
+      try {
+        Object.assign(settings, { core, bypassLan: true, bypassIran: true, blockAds: false, remoteDns: `tcp://127.0.0.1:${RD}`, logLevel: 'info' });
+        let st = await engine.connect(rp);
+        const r = {};
+        for (const h of ['iran-hosted.ptest.org', 'abroad.ptest.org', 'lan.ptest.org', '79.175.185.115', '93.184.216.34', 'some-shop.ir']) r[h] = await went(st.port, h);
+        await engine.disconnect();
+        const checks = {
+          'a name hosted in Iran goes direct': r['iran-hosted.ptest.org'].via === 'direct' && r['iran-hosted.ptest.org'].asked.includes('iran-hosted.ptest.org'),
+          'a name hosted abroad goes through the tunnel': r['abroad.ptest.org'].via === 'tunnel',
+          'a name on the local network goes direct': r['lan.ptest.org'].via === 'direct',
+          'an Iranian address goes direct': r['79.175.185.115'].via === 'direct',
+          'a foreign address goes through the tunnel': r['93.184.216.34'].via === 'tunnel' && r['93.184.216.34'].seen.includes('93.184.216.34'),
+          'an .ir name goes direct': r['some-shop.ir'].via === 'direct',
+        };
+        // Xray keeps the name on the way to the server
+        if (core === 'xray') checks['the name itself travels to the server'] = r['abroad.ptest.org'].seen.includes('abroad.ptest.org');
+        // with the option off, Iran is no exception
+        Object.assign(settings, { bypassIran: false });
+        st = await engine.connect(rp); const off = await went(st.port, 'iran-hosted.ptest.org'); const offIp = await went(st.port, '79.175.185.115'); await engine.disconnect();
+        checks['with "Iran direct" off everything uses the tunnel'] = off.via === 'tunnel' && offIp.via === 'tunnel';
+        // "local" as remote DNS: nothing is looked up for routing, and the connection still works
+        Object.assign(settings, { bypassIran: true, remoteDns: 'local' });
+        st = await engine.connect(rp); const loc = await went(st.port, 'abroad.ptest.org'); const locIp = await went(st.port, '79.175.185.115'); await engine.disconnect();
+        checks['with the system DNS as remote DNS, names use the tunnel and Iranian addresses stay direct'] = loc.via === 'tunnel' && locIp.via === 'direct';
+        for (const [name, good] of Object.entries(checks)) { if (good) { pass++; console.log(`  ok   routing [${core}] ${name}`); } else { fail++; console.log(`  FAIL routing [${core}] ${name} ` + JSON.stringify({ r, off, offIp, loc, locIp })); } }
+      } catch (e) { fail++; console.log(`  FAIL routing [${core}] -> ` + (e.detail || e.message)); await engine.disconnect().catch(() => {}); }
+    }
+    for (const k of Object.keys(settings)) delete settings[k];
+    Object.assign(settings, saved);
+    try { rs.kill(); } catch { /* gone */ } dns.close();
+  }
+
   // --- sharing with other devices: a second door on every interface, with and without a password
   {
     const shareLib = require('../src/main/share');
